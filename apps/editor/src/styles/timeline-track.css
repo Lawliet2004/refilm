@@ -1,0 +1,665 @@
+/* 轨道泳道 + 片段条块（含拖拽热区/幽灵/选中态）。时间线外壳见 timeline.css。 */
+
+/* 轨道泳道 */
+.timeline-track {
+  display: flex;
+  height: var(--track-h);
+  margin-top: 6px;
+  position: relative;
+}
+.timeline-track__label {
+  position: sticky;
+  left: var(--timeline-content-inset-x, 10px);
+  z-index: 6;
+  width: var(--track-label-w);
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  margin-right: var(--space-2);
+  min-width: 0;
+  box-shadow: -10px 0 0 var(--bg), 8px 0 0 var(--bg);
+}
+.timeline-track__label:has(.timeline-track__kind--video) {
+  border-left: 3px solid var(--video);
+}
+.timeline-track__label:has(.timeline-track__kind--audio) {
+  border-left: 3px solid var(--audio);
+}
+.timeline-track__label:has(.timeline-track__kind--text) {
+  border-left: 3px solid #a78bfa;
+}
+.timeline-track__name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.timeline-track__kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  flex: none;
+}
+.timeline-track__kind--video {
+  color: var(--video);
+  background: var(--video-soft);
+}
+.timeline-track__kind--audio {
+  color: var(--audio);
+  background: var(--audio-soft);
+}
+.timeline-track__kind--text {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.timeline-track__kind--effect {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.timeline-track__lane {
+  position: relative;
+  isolation: isolate;
+  z-index: 0;
+  flex: 1;
+  height: var(--track-h);
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  min-width: max-content;
+}
+.timeline-track__lane--focused {
+  border-color: var(--accent);
+}
+.timeline-track__label--captions {
+  background: color-mix(in srgb, var(--bg-2) 84%, #9f7aea 16%);
+}
+.timeline-track__lane--captions {
+  background: color-mix(in srgb, var(--bg-2) 95%, #9f7aea 5%);
+}
+.timeline-track__caption-count {
+  margin-left: auto;
+  color: var(--text-faint);
+  font-size: 10px;
+}
+.caption-timeline-clip {
+  position: absolute;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  padding: 0 5px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, #a78bfa 68%, white 32%);
+  border-radius: 4px;
+  background: color-mix(in srgb, #6d4bb3 82%, transparent);
+  color: #fff;
+  font: inherit;
+  font-size: 10px;
+  line-height: 1;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  z-index: 2;
+}
+.caption-timeline-clip:hover,
+.caption-timeline-clip--selected {
+  border-color: #fff;
+  background: #7654bf;
+  box-shadow: 0 0 0 1px #a78bfa;
+}
+.caption-timeline-clip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  z-index: 3;
+}
+
+.timeline-track__insert-target {
+  position: absolute;
+  z-index: 8;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg-2);
+  pointer-events: none;
+}
+.timeline-track__insert-target span {
+  position: absolute;
+  top: 2px;
+  left: 5px;
+  padding: 2px 5px;
+  color: var(--bg-1);
+  background: var(--accent);
+  border-radius: 3px;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+/* 主视频轨的空白确实渲染为黑场；点击只合拢这一处空隙。 */
+.timeline-track__gap {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  bottom: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 3px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 4px;
+  background: #080a0f;
+  color: var(--text-dim);
+  font-size: 9px;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+.timeline-track__gap span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.timeline-track__gap-close {
+  flex: none;
+  color: var(--accent-text);
+}
+.timeline-track__gap:hover,
+.timeline-track__gap:focus-visible {
+  border-color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.timeline-track__gap:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* 紧凑效果轨：只承担可见、可选、可删除的效果对象，不与素材轨争夺高度。 */
+.timeline-track--effects {
+  height: 30px;
+  margin-top: 3px;
+}
+.timeline-track__label--effects,
+.timeline-track__lane--effects {
+  height: 30px;
+  border-radius: var(--radius-sm);
+}
+.timeline-track__label--effects {
+  padding: 0 10px;
+  height: auto;
+  background: var(--bg-2);
+  color: var(--text-dim);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.timeline-track__label--effects:hover {
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+.timeline-track__label--effects:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.timeline-track__effect-count {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.timeline-track--effects-collapsed .timeline-track__label--effects {
+  gap: 5px;
+  border-color: transparent;
+  background: var(--bg);
+}
+.timeline-track--effects-collapsed .timeline-track__name {
+  font-size: 10px;
+  color: inherit;
+}
+.timeline-track--effects-collapsed .timeline-track__kind {
+  width: 12px;
+  height: 12px;
+  background: transparent;
+}
+.timeline-track--effects-collapsed .timeline-track__lane--effects {
+  border-color: transparent;
+  background: transparent;
+}
+.effect-overview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.effect-overview__line {
+  position: absolute;
+  top: 5px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0.65;
+}
+.effect-overview:hover .effect-overview__line,
+.effect-overview__line--selected {
+  opacity: 1;
+}
+.effect-overview:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.timeline-track__lane--effects {
+  background: color-mix(in srgb, var(--bg-2) 94%, var(--accent-soft));
+}
+.timeline-track--effects .timeline-track__lane-empty {
+  font-size: 10px;
+}
+
+.effect-segment-group {
+  position: absolute;
+  inset-block: 3px;
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+}
+.effect-segment {
+  position: absolute;
+  box-sizing: border-box;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px;
+  border: 1px solid var(--accent-border-rgba);
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 10px;
+  cursor: pointer;
+  overflow: hidden;
+  touch-action: none;
+}
+.effect-segment--range-editable {
+  cursor: grab;
+}
+.effect-segment--range-editable:active {
+  cursor: grabbing;
+}
+.effect-segment__resize {
+  position: absolute;
+  z-index: 2;
+  inset-block: 0;
+  width: 6px;
+  display: none;
+  background: color-mix(in srgb, var(--accent) 72%, transparent);
+  cursor: ew-resize;
+}
+.effect-segment__resize--start {
+  inset-inline-start: 0;
+  border-radius: 3px 0 0 3px;
+}
+.effect-segment__resize--end {
+  inset-inline-end: 0;
+  border-radius: 0 3px 3px 0;
+}
+.effect-segment--range-editable:hover .effect-segment__resize,
+.effect-segment--range-editable.effect-segment--selected .effect-segment__resize {
+  display: block;
+}
+.effect-segment:hover,
+.effect-segment--selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.effect-segment:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.effect-segment__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.effect-segment__select,
+.transition-marker__select {
+  min-width: 0;
+  flex: 1;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  overflow: hidden;
+}
+.effect-segment__delete,
+.transition-marker__delete {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: currentColor;
+  cursor: pointer;
+  opacity: 0.62;
+}
+.effect-segment:hover .effect-segment__delete,
+.effect-segment--selected .effect-segment__delete,
+.transition-marker--selected .transition-marker__delete {
+  display: inline-flex;
+}
+.effect-segment__delete:hover,
+.transition-marker__delete:hover {
+  opacity: 1;
+  color: var(--err);
+  background: var(--err-soft, rgba(248, 81, 73, 0.16));
+}
+
+/* 转场属于两个片段的接缝，因此覆盖在剪切点上，而不是伪装成普通片段。 */
+.transition-seam {
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+  width: 12px;
+  height: 22px;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--bg-3, var(--bg));
+  color: var(--text-dim);
+  cursor: pointer;
+  opacity: 0.8;
+}
+.transition-seam:hover,
+.transition-seam:focus-visible,
+.transition-seam--drop {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  opacity: 1;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.transition-marker {
+  position: absolute;
+  top: 50%;
+  z-index: 4;
+  height: 24px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 3px 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--bg-3, var(--bg));
+  color: var(--accent-text);
+  font-size: 9px;
+  cursor: pointer;
+  overflow: hidden;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.28);
+}
+.transition-marker:hover,
+.transition-marker--selected {
+  box-shadow: 0 0 0 2px var(--accent), 0 2px 8px rgba(0, 0, 0, 0.34);
+}
+.transition-marker--inactive {
+  border-color: var(--border-strong);
+  border-style: dashed;
+  color: var(--text-faint);
+  opacity: 0.7;
+}
+.transition-marker--inactive:hover,
+.transition-marker--inactive.transition-marker--selected {
+  box-shadow: 0 0 0 2px var(--border-strong);
+  opacity: 1;
+}
+.transition-marker--drop {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent);
+  opacity: 1;
+}
+.transition-marker:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.transition-marker__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.transition-marker__resize {
+  align-self: stretch;
+  width: 10px;
+  flex: none;
+  border: 0;
+  border-left: 1px solid currentColor;
+  border-radius: 0 999px 999px 0;
+  background: transparent;
+  color: inherit;
+  cursor: ew-resize;
+  touch-action: none;
+  opacity: 0.65;
+}
+.transition-marker__resize:hover,
+.transition-marker__resize:focus-visible {
+  opacity: 1;
+  background: var(--accent-soft-6);
+  outline: none;
+}
+.transition-marker__resize:disabled {
+  cursor: not-allowed;
+  opacity: 0.3;
+}
+
+/* 片段条块 */
+.clip-block {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  padding: 4px 8px;
+  cursor: grab;
+  overflow: hidden;
+  min-width: 0;
+  touch-action: none; /* 拖动时禁止浏览器滚动 */
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    box-shadow var(--motion-fast) var(--ease-standard);
+}
+.clip-block--video {
+  background: linear-gradient(180deg, rgba(59, 130, 246, 0.28) 0%, rgba(59, 130, 246, 0.14) 100%);
+  border-color: var(--accent-soft-3);
+  border-top: 2px solid var(--video);
+}
+.clip-block--audio {
+  background: linear-gradient(180deg, rgba(52, 211, 153, 0.24) 0%, rgba(52, 211, 153, 0.11) 100%);
+  border-color: var(--audio-border-rgba);
+  border-top: 2px solid var(--audio);
+}
+.clip-block--text {
+  background: linear-gradient(180deg, rgba(167, 139, 250, 0.26) 0%, rgba(167, 139, 250, 0.12) 100%);
+  border-color: rgba(167, 139, 250, 0.55);
+  border-top: 2px solid #a78bfa;
+}
+.clip-block:hover {
+  box-shadow: var(--elev-raised);
+  border-color: var(--video);
+}
+.clip-block:active {
+  cursor: grabbing;
+}
+.timeline--cut .clip-block {
+  cursor: crosshair;
+}
+.clip-block--selected {
+  box-shadow: 0 0 0 2px var(--accent);
+  z-index: 2;
+}
+.clip-block:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  z-index: 3;
+}
+/* 跨轨拖动幽灵条块（绝对定位在 timeline__content 内） */
+.clip-block--ghost {
+  position: absolute;
+  bottom: auto;
+  height: calc(var(--track-h) - 12px);
+  opacity: 0.55;
+  border-style: dashed;
+  pointer-events: none;
+  z-index: 6;
+  box-shadow: var(--elev-raised);
+}
+/* 片段主标签 = 素材文件名（不再是内部 clip.id） */
+.clip-block__name {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.clip-block__meta {
+  font-size: 9px;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.clip-block__drag {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: ew-resize;
+  background: transparent;
+  z-index: 3;
+}
+.clip-block__drag--l {
+  left: 0;
+  border-top-left-radius: var(--radius-sm);
+  border-bottom-left-radius: var(--radius-sm);
+}
+.clip-block__drag--r {
+  right: 0;
+  border-top-right-radius: var(--radius-sm);
+  border-bottom-right-radius: var(--radius-sm);
+}
+.clip-block__drag:hover {
+  background: color-mix(in srgb, var(--accent) 72%, transparent);
+}
+.clip-block--selected .clip-block__drag {
+  width: 16px;
+  background: color-mix(in srgb, var(--white-soft-rgba) 55%, transparent);
+}
+.timeline-track__trim-readout {
+  position: absolute;
+  top: 2px;
+  z-index: 12;
+  max-width: 340px;
+  padding: 4px 7px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--accent) 72%, white 28%);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--bg-0) 92%, transparent);
+  color: var(--text-1);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 28%);
+}
+
+/* 空轨道提示 */
+.timeline-track__lane-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-3);
+  color: var(--text-faint);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+/* 轨道属性切换（锁定 / 静音 / 显隐） */
+.track-toggles {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.track-toggle {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition:
+    color var(--motion) var(--ease-standard),
+    background var(--motion) var(--ease-standard),
+    border-color var(--motion) var(--ease-standard);
+}
+.track-toggle:hover {
+  color: var(--text);
+  background: var(--bg);
+  border-color: var(--border);
+}
+.track-toggle--on {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-color: var(--accent-border-rgba);
+}
+
+/* 锁定 / 静音：泳道变淡；锁定仍可点选查看，但编辑手势由组件拦截；隐藏：片段不渲染 */
+.timeline-track--locked .timeline-track__lane,
+.timeline-track--muted .timeline-track__lane {
+  opacity: 0.5;
+}
+.timeline-track--hidden .clip-block {
+  display: none;
+}

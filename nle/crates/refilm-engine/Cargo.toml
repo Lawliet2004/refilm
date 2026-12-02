@@ -1,0 +1,20 @@
+[package]
+name = "refilm-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+refilm-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+lru.workspace = true
+image.workspace = true
+base64.workspace = true
+wgpu.workspace = true
+bytemuck.workspace = true
+pollster.workspace = true
+cpal.workspace = true
+tracing.workspace = true

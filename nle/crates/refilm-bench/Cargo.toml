@@ -1,0 +1,10 @@
+[package]
+name = "refilm-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+refilm-core.workspace = true
+refilm-engine.workspace = true
+anyhow.workspace = true

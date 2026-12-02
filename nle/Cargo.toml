@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/refilm-core",
+    "crates/refilm-engine",
+    "crates/refilm-ipc",
+    "crates/refilm-cli",
+    "crates/refilm-mcp",
+    "crates/refilm-bench",
+]
+exclude = ["app/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+uuid = { version = "1", features = ["v4", "serde"] }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4", features = ["derive"] }
+lru = "0.12"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+base64 = "0.22"
+wgpu = "24"
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+cpal = "0.15"
+refilm-core = { path = "crates/refilm-core" }
+refilm-engine = { path = "crates/refilm-engine" }
+refilm-ipc = { path = "crates/refilm-ipc" }

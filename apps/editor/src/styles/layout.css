@@ -1,0 +1,338 @@
+/* 专业 NLE 工作区布局（Premiere Pro / Filmora 范式）：
+   上方三栏创作甲板（左素材与资源库 / 中节目监看器 / 右上下文检查器）+ 下方全宽时间线（可拖拽分隔高度）。 */
+
+/* 主工作区：上下两段（上方三栏甲板 + 下方全宽时间线） */
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.workspace__deck {
+  flex: 1;
+  min-height: 140px;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+
+.panel-resizer {
+  width: 4px;
+  flex: none;
+  cursor: ew-resize;
+  touch-action: none;
+  background: transparent;
+  position: relative;
+  z-index: 5;
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+.panel-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 1px;
+  background: var(--border);
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+.panel-resizer:hover::after,
+.panel-resizer:focus-visible::after {
+  background: var(--accent);
+}
+.panel-resizer:hover,
+.panel-resizer:focus-visible {
+  background: var(--accent-soft);
+}
+
+.workspace-settings {
+  position: relative;
+}
+.workspace-settings__menu {
+  position: absolute;
+  z-index: 70;
+  top: calc(100% + 6px);
+  inset-inline-end: 0;
+  width: 260px;
+  padding: 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elev-raised);
+  display: grid;
+  gap: 8px;
+}
+.workspace-settings__menu > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+}
+.workspace-settings__menu label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+/* ---- 左：停靠式创作资源库 ---- */
+.zone-left {
+  width: var(--zone-left-w, 320px);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg-2);
+  overflow: hidden;
+}
+.zone-left--collapsed {
+  display: none;
+}
+.zone-left__scroll {
+  /* Domain changes restore scroll explicitly; browser anchoring must not
+     move that position when cached resource lists refresh. */
+  overflow-anchor: none;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+/* 左侧停靠面板去双层卡片套娃，平齐贴边呈现 */
+.zone-left__scroll > .cv-panel {
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding: 10px 12px 12px;
+}
+.zone-left__scroll > .cv-panel + .cv-panel {
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 35%, var(--bg-2));
+}
+
+/* ---- 中：节目监看器 ---- */
+.zone-center {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+}
+.zone-center__top {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.zone-center__preview {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ---- 底部全宽时间线 ---- */
+.zone-center__timeline {
+  height: var(--timeline-h, 310px);
+  min-height: 140px;
+  max-height: 70%;
+  width: 100%;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+/* ---- 全宽时间线高度拖拽分隔条 ---- */
+.tl-resizer {
+  position: relative;
+  height: 7px;
+  width: 100%;
+  flex: none;
+  cursor: ns-resize;
+  background: var(--bg-2);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+  touch-action: none;
+  transition: background var(--motion-fast) var(--ease-standard);
+}
+.tl-resizer:hover,
+.tl-resizer--active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border-rgba);
+}
+.tl-resizer__grip {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 44px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: background var(--motion-fast) var(--ease-standard), width var(--motion-fast) var(--ease-standard);
+}
+.tl-resizer__grip svg {
+  display: none;
+}
+.tl-resizer:hover .tl-resizer__grip,
+.tl-resizer--active .tl-resizer__grip {
+  width: 64px;
+  background: var(--accent);
+}
+
+/* ---- 右：上下文属性检查器 ---- */
+.zone-right {
+  width: var(--zone-right-w, 310px);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg-2);
+  overflow: hidden;
+}
+.zone-right--collapsed {
+  display: none;
+}
+
+/* 特效、转场与滤镜在资源库中平稳双列浏览，不抖动侧栏宽度 */
+@media (min-width: 1200px) {
+  .zone-left:has(#creative-domain-effects[aria-selected="true"]) .resource-grid,
+  .zone-left:has(#creative-domain-transition[aria-selected="true"]) .resource-grid,
+  .zone-left:has(#creative-domain-filter[aria-selected="true"]) .resource-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+
+.zone-right__inner {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.zone-right__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 右区检查器贴合面板层次 */
+.zone-right__scroll .inspector {
+  flex: none;
+  border-top: none;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 2px 0;
+}
+.zone-right__scroll > .cv-panel {
+  background: var(--bg-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px;
+}
+
+/* ---- 右侧单行 5 标签导航条（修复原 4 列换行错位） ---- */
+.right-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  padding: 0 6px;
+  flex: none;
+  background: color-mix(in srgb, var(--bg) 24%, var(--bg-2));
+}
+.right-tabs__btn {
+  min-width: 0;
+  min-height: 38px;
+  padding: 5px 2px 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-dim);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  transition: color var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
+}
+.right-tabs__btn:hover {
+  color: var(--text);
+}
+.right-tabs__btn--active {
+  color: var(--accent-text);
+  border-bottom-color: var(--accent);
+}
+.right-tabs__label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.right-tabs__btn .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+.right-tabs__btn .dot--on {
+  background: var(--accent);
+}
+
+@media (max-width: 1180px) {
+  .zone-left {
+    width: 260px;
+  }
+  .zone-right {
+    width: 270px;
+  }
+}
+
+@media (max-width: 900px) {
+  .zone-left,
+  .zone-right {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: min(86vw, 320px);
+    max-width: calc(100% - 24px);
+    box-shadow: 0 12px 36px var(--overlay-strong);
+  }
+  .zone-left {
+    inset-inline-start: 0;
+    border-inline-end: 1px solid var(--border-strong);
+    z-index: 20;
+  }
+  .zone-right {
+    inset-inline-end: 0;
+    border-inline-start: 1px solid var(--border-strong);
+    z-index: 21;
+  }
+}
+
+/* Short editor windows need more room for the preview; the timeline can still be resized. */
+@media (max-height: 640px) {
+  :root {
+    --timeline-h: 220px;
+  }
+}

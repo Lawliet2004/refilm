@@ -1,0 +1,30 @@
+# These are exact upstream notice bytes with pinned SHA256 provenance.
+# Windows checkouts must not convert their line endings.
+apps/desktop/licenses/* -text
+# Generated brand checksums include these exact UTF-8/LF bytes on every platform.
+resources/source/brand/*.json text eol=lf
+docs/images/readme/banner.svg text eol=lf
+# Relocated historical provenance remains byte-identical on Windows and Linux.
+resources/source/materials/*.json -text whitespace=cr-at-eol
+docs/images/readme/*.json -text whitespace=cr-at-eol
+resources/source/provenance.json text eol=lf
+# Approved resource hashes cover the original bytes, including CRLF sidecars.
+# Preserve those bytes on every OS; never rewrite an approval to hide a mismatch.
+src/cutvoke/assets/**/*.json -text
+src/cutvoke/catalogs/builtin_presets.json -text
+src/cutvoke/catalogs/builtin_stickers.json -text
+src/cutvoke/assets/fonts/OFL-*.txt -text -whitespace
+
+# Versioned showcase packages and finished videos are deliberate project assets.
+examples/showcases/chase-the-light/*.mp4 filter=lfs diff=lfs merge=lfs -text
+examples/showcases/chase-the-light/*.cvkpkg filter=lfs diff=lfs merge=lfs -text
+examples/showcases/chase-the-light/*.zip filter=lfs diff=lfs merge=lfs -text
+
+# Bilingual examples include editable archives and their original media.
+examples/showcases/**/*.mp4 filter=lfs diff=lfs merge=lfs -text
+examples/showcases/**/*.mov filter=lfs diff=lfs merge=lfs -text
+examples/showcases/**/*.wav filter=lfs diff=lfs merge=lfs -text
+examples/showcases/**/*.cutvokepack filter=lfs diff=lfs merge=lfs -text
+examples/showcases/**/source-media/*.png filter=lfs diff=lfs merge=lfs -text
+# The bilingual manifests hash these indexes byte for byte.
+examples/showcases/**/source-media/*.json -text

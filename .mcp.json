@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "refilm-stdio": {
+      "command": ".venv/bin/refilm-mcp",
+      "args": ["--worker"],
+      "env": {
+        "REFILM_MCP_COMPACT": "1"
+      }
+    },
+    "refilm-http": {
+      "type": "http",
+      "url": "http://127.0.0.1:8787/mcp"
+    }
+  }
+}

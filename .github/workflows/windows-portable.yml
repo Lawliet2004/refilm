@@ -1,0 +1,199 @@
+name: Windows portable
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - apps/desktop/**
+      - src/**
+      - apps/editor/**
+      - tools/build/**
+      - tools/verify/**
+      - tests/rendering/test_canvas_eof_clock.py
+      - .github/workflows/windows-portable.yml
+      - .gitattributes
+  push:
+    branches: [main]
+    paths:
+      - apps/desktop/**
+      - src/**
+      - apps/editor/**
+      - tools/build/**
+      - tools/verify/verify_native_mcpb.py
+      - tools/verify/verify_native_preview.cjs
+      - tools/verify/verify_native_transition.cjs
+      - tests/rendering/test_canvas_eof_clock.py
+      - tools/verify/verify_portable_windows.*
+      - .github/workflows/windows-portable.yml
+      - .gitattributes
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-portable-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ffmpeg:
+    name: Build redistributable FFmpeg x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Restore verified FFmpeg build
+        id: ffmpeg-cache
+        uses: actions/cache@v5
+        with:
+          path: .artifacts/portable-ffmpeg
+          key: ffmpeg-win64-${{ runner.os }}-${{ hashFiles('apps/desktop/ffmpeg-sources.json', 'tools/build/build_ffmpeg_windows.sh', 'tools/build/prepare_ffmpeg_sources.py') }}
+      - name: Install cross compiler and build tools
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 nasm ninja-build pkg-config
+          python3 -m pip install meson==1.10.0
+      - name: Build exact upstream sources and retain corresponding source
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: bash tools/build/build_ffmpeg_windows.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ffmpeg-win64-build
+          path: .artifacts/portable-ffmpeg/
+          compression-level: 0
+          retention-days: 14
+
+  portable:
+    name: Package and run Windows x64 portable
+    needs: ffmpeg
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13.16'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.15.0'
+          cache: npm
+          cache-dependency-path: |
+            apps/desktop/package-lock.json
+            apps/editor/package-lock.json
+      - uses: actions/download-artifact@v8
+        with:
+          name: ffmpeg-win64-build
+          path: .artifacts/portable-ffmpeg
+      - name: Verify FFmpeg artifact integrity
+        shell: python
+        run: |
+          from pathlib import Path
+          import hashlib,json
+          root=Path('.artifacts/portable-ffmpeg')
+          for name,expected in json.loads((root/'SHA256.json').read_text()).items():
+              assert hashlib.sha256((root/name).read_bytes()).hexdigest()==expected, name
+      - name: Prepare isolated frozen-backend environment
+        run: |
+          python -m venv .artifacts/venv-portable
+          .artifacts/venv-portable/Scripts/python.exe -m pip install --require-hashes --only-binary=:all: -r apps/desktop/requirements-build.lock
+      - name: Build Web editor
+        working-directory: apps/editor
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+      - name: Check source handoffs, resource installs, canvas clocks and MCP recovery on real Windows Python
+        run: |
+          python -m pip install --target .artifacts/windows-test-deps pytest pytest-subtests
+          $env:PYTHONPATH = "$pwd/src;$pwd/.artifacts/windows-test-deps"
+          $env:PATH = "$pwd/.artifacts/portable-ffmpeg/bin;$env:PATH"
+          .artifacts/venv-portable/Scripts/python.exe -m pytest -q tests/storage/test_generated_source_handoff.py tests/storage/test_resource_install_paths.py tests/rendering/test_canvas_eof_clock.py tests/rendering/test_media_executable.py tests/interfaces/test_mcp_media_failures.py tests/integration/test_delivery_runtime.py
+      - name: Verify opt-in Quick Whip with real Chrome
+        timeout-minutes: 5
+        env:
+          CUTVOKE_QUICK_WHIP_DIAGNOSTICS: '1'
+          DEBUG: 'pw:webserver'
+        run: |
+          $env:PYTHONPATH = "$pwd/src;$pwd/.artifacts/windows-test-deps"
+          $env:PATH = "$pwd/.artifacts/venv-portable/Scripts;$pwd/.artifacts/portable-ffmpeg/bin;$env:PATH"
+          $env:CUTVOKE_E2E_PORT = "8801"
+          Push-Location apps/editor
+          New-Item -ItemType Directory -Force ../../.artifacts/quick-whip-startup | Out-Null
+          $startupLog = "../../.artifacts/quick-whip-startup/runner.log"
+          "[quick-whip-startup] launching Playwright" | Tee-Object -FilePath $startupLog
+          npx playwright test --config playwright.quick-whip.config.ts --reporter=line 2>&1 | Tee-Object -FilePath $startupLog -Append
+          $testExit = $LASTEXITCODE
+          "[quick-whip-startup] exit=$testExit" | Tee-Object -FilePath $startupLog -Append
+          Pop-Location
+          exit $testExit
+      - name: Preserve Quick Whip Windows UI evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: quick-whip-windows-ui-evidence
+          path: |
+            .artifacts/quick-whip-ui/
+            .artifacts/quick-whip-startup/
+            .artifacts/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Freeze backend with bundled FFmpeg and product assets
+        run: |
+          $env:CUTVOKE_FFMPEG_DIR = (Resolve-Path .artifacts/portable-ffmpeg/bin).Path
+          .artifacts/venv-portable/Scripts/python.exe -m PyInstaller --noconfirm --distpath .artifacts/build/desktop-engine --workpath .artifacts/build/desktop-work apps/desktop/engine.spec
+      - name: Prepare verified Electron and build portable folder
+        run: |
+          Push-Location apps/desktop
+          npm ci
+          npm run test:build-deps
+          npm run test:i18n
+          npm run test:storage
+          Pop-Location
+          ./tools/build/prepare_desktop_tools.ps1 -Portable
+          Push-Location apps/desktop
+          npm run portable
+          Pop-Location
+      - name: Assemble portable ZIP, licenses and file hashes
+        run: .artifacts/venv-portable/Scripts/python.exe tools/build/assemble_portable.py
+      - name: Extract shipped ZIP and test real packaged application
+        run: node tools/verify/verify_portable_windows.cjs
+      - name: Verify official MCPB extraction and native stdio with external data
+        timeout-minutes: 15
+        run: python tools/verify/verify_native_mcpb.py
+      - name: Preserve native MCPB evidence (not a distributable candidate)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-x64-mcpb-evidence
+          path: |
+            .artifacts/acceptance/mcpb/*.json
+            .artifacts/acceptance/mcpb/*.jsonl
+            .artifacts/acceptance/mcpb/*.log
+            .artifacts/acceptance/mcpb/*.png
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Upload verified portable download
+        uses: actions/upload-artifact@v7
+        with:
+          name: CutVoke-windows-x64-portable
+          path: dist/portable/*
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error
+      - name: Preserve Windows run evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-portable-evidence
+          path: |
+            .artifacts/acceptance/windows-portable/*
+            !.artifacts/acceptance/windows-portable/中文 空格路径/**
+          retention-days: 90
+          if-no-files-found: warn

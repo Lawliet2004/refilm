@@ -1,0 +1,18 @@
+[package]
+name = "refilm-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "refilm-mcp"
+path = "src/main.rs"
+
+[dependencies]
+refilm-core.workspace = true
+refilm-engine.workspace = true
+refilm-ipc.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true

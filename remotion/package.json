@@ -1,0 +1,21 @@
+{
+  "name": "refilm-remotion-overlays",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Transparent Remotion 9:16 and 16:9 motion graphic and caption overlay templates for ReFilm.",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render:prores": "remotion render src/index.ts ShortsCaptions out/overlay.mov --image-format=png --pixel-format=yuva444p10le --codec=prores --prores-profile=4444",
+    "render:vp9": "remotion render src/index.ts ShortsCaptions out/overlay.webm --image-format=png --pixel-format=yuva420p --codec=vp9"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "^4.0.0"
+  },
+  "devDependencies": {
+    "@remotion/cli": "^4.0.0",
+    "@types/react": "^19.0.0",
+    "typescript": "^5.8.0"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "luts": [
+    {
+      "id": "kodak_warm_2383",
+      "name": "Kodak Warm 2383",
+      "file": "kodak_warm_2383.cube",
+      "license": "MIT",
+      "category": "film"
+    },
+    {
+      "id": "teal_orange_cinema",
+      "name": "Teal & Orange Cinema",
+      "file": "teal_orange_cinema.cube",
+      "license": "MIT",
+      "category": "cinema"
+    },
+    {
+      "id": "neutral_log_rec709",
+      "name": "Neutral Log to Rec.709",
+      "file": "neutral_log_rec709.cube",
+      "license": "MIT",
+      "category": "technical"
+    },
+    {
+      "id": "clean_editorial_bw",
+      "name": "Clean Editorial B&W",
+      "file": "clean_editorial_bw.cube",
+      "license": "MIT",
+      "category": "monochrome"
+    }
+  ]
+}

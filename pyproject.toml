@@ -1,0 +1,59 @@
+[build-system]
+requires = ["setuptools>=68", "fontTools==4.59.0; python_version < '3.11'", "fontTools==4.66.1; python_version >= '3.11'"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cutvoke"
+version = "0.3.5"
+description = "A local video editing workspace shared by people and external AI agents."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["cryptography>=44.0.1", "fontTools>=4.59.0", "numpy>=1.24", "Pillow>=10", "opencv-python-headless>=4.11,<5"]
+license = "MIT"
+authors = [{ name = "frankShan001" }]
+keywords = ["video", "editing", "agent", "mcp", "ffmpeg", "timeline", "nle"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Video",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7", "tomli>=2; python_version < '3.11'", "numpy>=1.24", "Pillow>=10", "opencv-python-headless>=4.11,<5", "faster-whisper==1.2.1", "OpenCC==1.4.2"]
+asr = ["faster-whisper==1.2.1", "OpenCC==1.4.2"]
+separation = ["demucs==4.0.1", "torch>=2.0,<2.6", "torchaudio>=2.0,<2.6", "soundfile>=0.12"]
+person = ["mediapipe==1.0.1"]
+graphics = ["moderngl==5.12.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[project.scripts]
+cutvoke = "cutvoke.interfaces.cli:main"
+cutvoke-mcp = "cutvoke.interfaces.mcp_server:main"
+refilm = "cutvoke.interfaces.cli:main"
+refilm-mcp = "cutvoke.interfaces.mcp_server:main"
+cutvoke-person-model = "cutvoke.interfaces.person_model_setup:main"
+cutvoke-resource-pack = "cutvoke.storage.resource_pack_signing:main"
+
+# Built Web files are copied into the wheel by setup.py. Keep package data
+# explicit so local __pycache__ files never leak into distributables.
+[tool.setuptools]
+include-package-data = false
+packages = ["cutvoke", "cutvoke.domain", "cutvoke.editing", "cutvoke.rendering", "cutvoke.storage", "cutvoke.interfaces", "cutvoke.refilm"]
+package-dir = {"" = "src"}
+
+[tool.setuptools.package-data]
+cutvoke = ["assets/*/*.wav", "assets/*/*.png", "assets/*/*.jpg", "assets/*/*.mp4", "assets/*/*.json", "assets/*/*.cube", "assets/*/*.ttf", "assets/*/*.txt", "assets/*/*.md", "assets/extension_packages/*.whl", "assets/extension_packages/*.zip", "catalogs/*.json"]
+
+[tool.setuptools.exclude-package-data]
+cutvoke = [
+  "assets/preset_previews/text-flower_*-v1-0-0.*",
+  "assets/preset_previews/text-label_*-v1-0-0.*",
+  "assets/preset_previews/text-minimal_*-v1-0-0.*",
+]

@@ -1,0 +1,83 @@
+/* 时间线编辑工具组（V 选择 / C 切割 / 磁吸）+ 顶部主导出按钮 + 切割模式光标。 */
+
+.toolbar-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  flex: none;
+}
+.toolbar-tools__sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border);
+  margin: 0 2px;
+}
+.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color var(--motion-fast) var(--ease-standard),
+    background-color var(--motion-fast) var(--ease-standard),
+    border-color var(--motion-fast) var(--ease-standard);
+}
+.tool-btn:hover {
+  color: var(--text);
+  background: var(--bg-3);
+}
+.tool-btn--on {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-color: var(--accent-border-rgba);
+}
+.tool-btn__key {
+  font-size: 9px;
+  font-family: var(--font-mono);
+  color: var(--text-faint);
+  border: 1px solid var(--border-strong);
+  padding: 0 3px;
+  border-radius: 3px;
+  line-height: 13px;
+}
+.tool-btn--on .tool-btn__key {
+  color: var(--accent-text);
+  border-color: var(--accent-border-rgba);
+}
+
+/* 顶部主导出 CTA（Premiere / Filmora / CapCut 右上角主操作） */
+.tool-btn--export {
+  height: 28px;
+  padding: 0 12px;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  font-size: 12px;
+  border-radius: var(--radius-md);
+}
+.tool-btn--export:hover {
+  background: var(--accent-2);
+  border-color: var(--accent-2);
+  color: #fff;
+}
+
+/* 切割模式：时间线区域十字光标（选择器与 Timeline 的 .timeline--cut 对齐） */
+.timeline--cut .timeline-track__lane,
+.timeline--cut .timeline__body {
+  cursor: crosshair;
+}

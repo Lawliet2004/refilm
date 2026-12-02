@@ -1,0 +1,210 @@
+/* CutVoke 编辑器 — 全局 Design Token 与基础样式。
+   深色专业编辑器基调（延续 M0），全部颜色经 CSS 变量引用，禁止硬编码 hex。 */
+
+:root {
+  /* 表面层级：专业 NLE 深灰黑工作台层级（深凹画布/时间线 → 停靠面板 → 抬起控件） */
+  --bg: #0c0e12;
+  --bg-2: #14171d;
+  --bg-3: #1b1f28;
+  --bg-4: #242a36;
+
+  /* 边框：细腻发丝线，避免嵌套重框 */
+  --border: #232833;
+  --border-strong: #323947;
+  --border-focus: #3b82f6;
+
+  /* 文本 */
+  --text: #edf0f5;
+  --text-dim: #9aa3b2;
+  --text-faint: #677082;
+
+  /* 品牌强调（NLE 专业蓝） */
+  --accent: #3b82f6;
+  --accent-2: #2563eb;
+  --accent-soft: rgba(59, 130, 246, 0.16);
+  --accent-text: #7cb3ff;
+
+  /* 轨道语义色 */
+  --video: #4b8df8;
+  --video-soft: rgba(75, 141, 248, 0.18);
+  --audio: #34d399;
+  --audio-soft: rgba(52, 211, 153, 0.17);
+
+  /* 视频画布底色 / 其上前景（#000、#fff 收敛为 token，便于后续主题化） */
+  --video-bg: #000;
+  --on-video: #fff;
+
+  /* 状态色 */
+  --ok: #34d399;
+  --warn: #f5b94a;
+  --err: #f87171;
+  --err-bg: #2a1316;
+  --err-text: #ffb3b3;
+
+  /* 阴影（深色主题克制层级） */
+  --elev-ring: 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --elev-raised: 0 6px 24px rgba(0, 0, 0, 0.36);
+
+  /* 浮层遮罩 */
+  --overlay: rgba(0, 0, 0, 0.56);
+
+  /* 语义色 alpha 变体（状态/徽标/局部强调，token 化避免散落 rgba 字面量） */
+  --ok-soft-rgba: rgba(52, 211, 153, 0.1);
+  --ok-border-rgba: rgba(52, 211, 153, 0.4);
+  --warn-soft-rgba: rgba(245, 185, 74, 0.1);
+  --warn-border-rgba: rgba(245, 185, 74, 0.4);
+  --err-border-rgba: rgba(248, 113, 113, 0.4);
+  --err-soft-rgba: rgba(248, 113, 113, 0.15);
+  --accent-border-rgba: rgba(59, 130, 246, 0.42);
+  --accent-soft-2: rgba(59, 130, 246, 0.52);
+  --accent-soft-3: rgba(59, 130, 246, 0.55);
+  --accent-soft-4: rgba(59, 130, 246, 0.14);
+  --accent-soft-5: rgba(59, 130, 246, 0.11);
+  --accent-soft-6: rgba(59, 130, 246, 0.08);
+  --audio-border-rgba: rgba(52, 211, 153, 0.52);
+  --scrim-strong: rgba(12, 14, 18, 0.78);
+  --scrim-stronger: rgba(12, 14, 18, 0.9);
+  --overlay-strong: rgba(0, 0, 0, 0.62);
+  --white-soft-rgba: rgba(255, 255, 255, 0.22);
+
+  /* 字体 */
+  --font-sans: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei",
+    Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+
+  /* 圆角体系（有节制：4/6/8/12px） */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+
+  /* 间距刻度（2px 基全覆盖：2/4/6/8/10/12/14/16/20/24/32/40px） */
+  --space-05: 2px;
+  --space-1: 4px;
+  --space-15: 6px;
+  --space-2: 8px;
+  --space-25: 10px;
+  --space-3: 12px;
+  --space-35: 14px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 40px;
+
+  /* 动效时长 / 缓动 */
+  --motion-fast: 100ms;
+  --motion: 150ms;
+  --motion-slow: 250ms;
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* 布局尺寸（紧致桌面 NLE 比例） */
+  --toolbar-h: 44px;
+  --statusbar-h: 24px;
+  --timeline-ruler-h: 26px;
+  --track-h: 52px;
+  --track-label-w: 200px;
+  --timeline-content-inset-x: 10px;
+  --zone-left-w: 320px;
+  --zone-right-w: 310px;
+  --timeline-h: 310px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  width: 100%;
+  overflow-x: clip;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+  font-size: 13px;
+}
+
+button {
+  cursor: pointer;
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* 滚动条（深色细窄 NLE 风格） */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--bg-4);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 焦点环（键盘可达） */
+:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+/* 动效降级 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+/* Captions share the bundled font files used by the export renderer. */
+@font-face {
+  font-family: "Noto Sans SC";
+  src: url("/api/v1/fonts/NotoSansSC-VF.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Noto Serif SC";
+  src: url("/api/v1/fonts/NotoSerifSC-VF.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face { font-family: "Barlow Condensed"; src: url("/api/v1/fonts/BarlowCondensed-Regular.ttf") format("truetype"); font-style: normal; font-weight: 400; font-display: swap; }
+
+@font-face { font-family: "Barlow Condensed"; src: url("/api/v1/fonts/BarlowCondensed-Bold.ttf") format("truetype"); font-style: normal; font-weight: 700; font-display: swap; }
+
+@font-face { font-family: "Space Grotesk"; src: url("/api/v1/fonts/SpaceGrotesk[wght].ttf") format("truetype"); font-style: normal; font-weight: 300 700; font-display: swap; }
+
+@font-face { font-family: "Cormorant Garamond"; src: url("/api/v1/fonts/CormorantGaramond[wght].ttf") format("truetype"); font-style: normal; font-weight: 300 700; font-display: swap; }
+
+@font-face { font-family: "IBM Plex Mono"; src: url("/api/v1/fonts/IBMPlexMono-Regular.ttf") format("truetype"); font-style: normal; font-weight: 400; font-display: swap; }
+
+@font-face { font-family: "IBM Plex Mono"; src: url("/api/v1/fonts/IBMPlexMono-Bold.ttf") format("truetype"); font-style: normal; font-weight: 700; font-display: swap; }
+
+.topbar__runtime-warning { color: #ffd18b; font-size: 12px; max-width: 180px; }
