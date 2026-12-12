@@ -1,64 +1,85 @@
 import React, { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { useStudioStore } from "../../store/useStudioStore";
+import { watchScopes } from "../../engine/scopes";
 import { VideoScopes } from "../../types";
 
 type ScopeMode = "parade" | "waveform" | "vectorscope" | "histogram";
 
 export const LumetriScopesPanel: React.FC = () => {
-  const frameSeq = useStudioStore((s) => s.frameSeq);
-  const revision = useStudioStore((s) => s.project?.revision ?? 0);
   const [mode, setMode] = useState<ScopeMode>("parade");
   const [scopes, setScopes] = useState<VideoScopes | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [dims, setDims] = useState({ w: 280, h: 240 });
 
   useEffect(() => {
-    let alive = true;
-    invoke<VideoScopes>("get_video_scopes")
-      .then((s) => {
-        if (alive) setScopes(s);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [frameSeq, revision]);
+    const el = stageRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const r = entries[0]?.contentRect;
+      if (r && r.width > 40 && r.height > 40) {
+        setDims({ w: Math.floor(r.width - 16), h: Math.floor(r.height - 16) });
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => watchScopes(setScopes), []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !scopes) return;
+    if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.floor(dims.w * dpr));
+    canvas.height = Math.max(1, Math.floor(dims.h * dpr));
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    ctx.save();
+    ctx.scale(dpr, dpr);
 
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.fillStyle = "#0a0a0c";
+    const w = dims.w;
+    const h = dims.h;
+    const css = getComputedStyle(document.documentElement);
+    const tok = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+    const bg = tok("--background", "#0E0F11");
+    const textDim = tok("--muted", "#7E8590");
+
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
     // IRE graticule lines (0, 25, 50, 75, 100)
-    ctx.strokeStyle = "#22252e";
+    ctx.strokeStyle = "rgba(255,255,255,0.06)";
     ctx.lineWidth = 1;
-    ctx.font = "9px ui-monospace, monospace";
-    ctx.fillStyle = "#5c6473";
+    ctx.font = '500 10px "JetBrains Mono Variable", "JetBrains Mono", monospace';
+    ctx.fillStyle = textDim;
     for (let ire = 0; ire <= 100; ire += 25) {
-      const y = h - 10 - ((h - 20) * ire) / 100;
+      const y = h - 14 - ((h - 28) * ire) / 100;
       ctx.beginPath();
-      ctx.moveTo(22, y);
-      ctx.lineTo(w - 6, y);
+      ctx.moveTo(24, y + 0.5);
+      ctx.lineTo(w - 6, y + 0.5);
       ctx.stroke();
       ctx.fillText(String(ire), 3, y + 3);
     }
 
-    const plotX = 24;
-    const plotW = w - 30;
-    const plotY = 10;
-    const plotH = h - 20;
+    if (!scopes) {
+      ctx.fillStyle = textDim;
+      ctx.font = '500 12px "Inter Variable", Inter, sans-serif';
+      ctx.textAlign = "center";
+      ctx.fillText("Waiting for a video frame", w / 2, h / 2);
+      ctx.restore();
+      return;
+    }
+
+    const plotX = 26;
+    const plotW = w - 34;
+    const plotY = 12;
+    const plotH = h - 24;
 
     if (mode === "parade") {
       const channels: { data: number[]; color: [number, number, number] }[] = [
-        { data: scopes.parade_r, color: [248, 88, 88] },
-        { data: scopes.parade_g, color: [72, 224, 120] },
-        { data: scopes.parade_b, color: [88, 152, 255] },
+        { data: scopes.parade_r, color: [229, 96, 90] },
+        { data: scopes.parade_g, color: [76, 175, 122] },
+        { data: scopes.parade_b, color: [108, 124, 255] },
       ];
       const segW = plotW / 3;
       const cellW = Math.max(1, segW / scopes.cols);
@@ -71,7 +92,7 @@ export const LumetriScopesPanel: React.FC = () => {
           for (let c = 0; c < scopes.cols; c++) {
             const v = ch.data[r * scopes.cols + c];
             if (v < 8) continue;
-            const alpha = Math.min(1, v / 200);
+            const alpha = Math.min(1, v / 190);
             ctx.fillStyle = `rgba(${ch.color[0]},${ch.color[1]},${ch.color[2]},${alpha.toFixed(2)})`;
             ctx.fillRect(ox + (c / scopes.cols) * segW, y, cellW + 0.5, cellH + 0.5);
           }
@@ -85,8 +106,8 @@ export const LumetriScopesPanel: React.FC = () => {
         for (let c = 0; c < scopes.cols; c++) {
           const v = scopes.luma_wave[r * scopes.cols + c];
           if (v < 8) continue;
-          const alpha = Math.min(1, v / 180);
-          ctx.fillStyle = `rgba(96, 210, 255, ${alpha.toFixed(2)})`;
+          const alpha = Math.min(1, v / 170);
+          ctx.fillStyle = `rgba(108, 124, 255, ${alpha.toFixed(2)})`;
           ctx.fillRect(plotX + (c / scopes.cols) * plotW, y, cellW + 0.5, cellH + 0.5);
         }
       }
@@ -104,23 +125,22 @@ export const LumetriScopesPanel: React.FC = () => {
         ctx.closePath();
         ctx.fill();
       };
-      drawCurve(scopes.hist_r, "rgba(239, 68, 68, 0.35)");
-      drawCurve(scopes.hist_g, "rgba(34, 197, 94, 0.35)");
-      drawCurve(scopes.hist_b, "rgba(59, 130, 246, 0.35)");
-      drawCurve(scopes.hist_luma, "rgba(255, 255, 255, 0.25)");
+      drawCurve(scopes.hist_r, "rgba(229, 96, 90, 0.38)");
+      drawCurve(scopes.hist_g, "rgba(76, 175, 122, 0.38)");
+      drawCurve(scopes.hist_b, "rgba(108, 124, 255, 0.38)");
+      drawCurve(scopes.hist_luma, "rgba(230, 232, 235, 0.22)");
     } else if (mode === "vectorscope") {
       const cx = w / 2;
       const cy = h / 2;
       const rad = Math.min(w, h) * 0.42;
-      ctx.strokeStyle = "#2e3545";
+      ctx.strokeStyle = "rgba(255,255,255,0.12)";
       ctx.beginPath();
       ctx.arc(cx, cy, rad, 0, Math.PI * 2);
       ctx.stroke();
       ctx.beginPath();
       ctx.arc(cx, cy, rad * 0.5, 0, Math.PI * 2);
       ctx.stroke();
-      // Skin tone line
-      ctx.strokeStyle = "rgba(245, 158, 11, 0.35)";
+      ctx.strokeStyle = "rgba(232, 169, 74, 0.45)";
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.lineTo(cx - rad * 0.46, cy - rad * 0.88);
@@ -134,35 +154,40 @@ export const LumetriScopesPanel: React.FC = () => {
           if (v < 8) continue;
           const px = cx - rad + vx * step;
           const py = cy - rad + vy * step;
-          const alpha = Math.min(1, v / 160);
-          ctx.fillStyle = `rgba(94, 234, 212, ${alpha.toFixed(2)})`;
+          const alpha = Math.min(1, v / 155);
+          ctx.fillStyle = `rgba(76, 175, 122, ${alpha.toFixed(2)})`;
           ctx.fillRect(px, py, step + 0.6, step + 0.6);
         }
       }
     }
-  }, [scopes, mode]);
+    ctx.restore();
+  }, [scopes, mode, dims]);
 
   return (
-    <div className="pr-panel">
-      <div className="pr-panel-toolbar">
-        {(["parade", "waveform", "vectorscope", "histogram"] as ScopeMode[]).map((m) => (
+    <div className="rf-panel rf-scopes-panel">
+      <div className="segments">
+        {(
+          [
+            ["parade", "Parade"],
+            ["waveform", "Wave"],
+            ["vectorscope", "Vector"],
+            ["histogram", "Hist"],
+          ] as const
+        ).map(([id, lbl]) => (
           <button
-            key={m}
-            className={`pr-btn compact ${mode === m ? "active" : ""}`}
-            onClick={() => setMode(m)}
+            key={id}
+            type="button"
+            aria-label={id}
+            aria-pressed={mode === id}
+            className={mode === id ? "selected" : ""}
+            onClick={() => setMode(id)}
           >
-            {m === "parade"
-              ? "RGB Parade"
-              : m === "waveform"
-              ? "Waveform"
-              : m === "vectorscope"
-              ? "Vectorscope"
-              : "Histogram"}
+            {lbl}
           </button>
         ))}
       </div>
-      <div className="pr-panel-body scopes-wrap">
-        <canvas ref={canvasRef} width={380} height={220} className="scopes-canvas" />
+      <div className="rf-scopes-stage" ref={stageRef}>
+        <canvas ref={canvasRef} style={{ width: dims.w, height: dims.h }} className="rf-scopes-canvas" />
       </div>
     </div>
   );

@@ -1,218 +1,208 @@
-import React from "react";
+import { AddMarker, AudioWave, Insert, Letter, Snap, SplitCut } from "../ui/StudioIcons";
 import {
   ArrowLeftRight,
-  Bookmark,
-  Columns2,
+  ArrowRightFromLine,
+  ArrowRightToLine,
+  ChevronDown,
+  Copy,
+  Ellipsis,
+  Film,
   Hand,
-  Magnet,
-  Maximize2,
+  Maximize,
   MousePointer2,
   MoveHorizontal,
-  Plus,
-  Scissors,
-  Search,
-  Sparkles,
   SplitSquareHorizontal,
   Trash2,
-  Type,
   ZoomIn,
   ZoomOut,
+  type LucideIcon,
 } from "lucide-react";
-import { findSelectedClip, useStudioStore } from "../../store/useStudioStore";
-import { ToolId, formatSmpteTimecode } from "../../types";
+import { changeRange, duplicate, mark, remove, split, zoom } from "../../engine/actions";
+import { duration, SECOND } from "../../engine/demoProject";
+import { patch, studio, useStudioStore as useStudio } from "../../store/useStudioStore";
+import type { ToolId, TrackKind } from "../../types";
 import { TimelineCanvas } from "../TimelineCanvas";
-import { Button, IconButton } from "../ui/Button";
-import { ReviewBar } from "../ui/ReviewBar";
+import { IconButton } from "../ui/Button";
+import { Menu, Range, type MenuItem } from "../ui/Controls";
+import { addText } from "./CaptionsPanel";
 
-const TOOLS: { id: ToolId; key: string; label: string; icon: React.ReactNode }[] = [
-  { id: "select", key: "V", label: "Select Tool", icon: <MousePointer2 size={15} strokeWidth={1.5} /> },
-  { id: "razor", key: "C", label: "Razor Tool", icon: <Scissors size={15} strokeWidth={1.5} /> },
-  { id: "ripple", key: "B", label: "Ripple Edit Tool", icon: <SplitSquareHorizontal size={15} strokeWidth={1.5} /> },
-  { id: "roll", key: "N", label: "Roll Edit Tool", icon: <Columns2 size={15} strokeWidth={1.5} /> },
-  { id: "slip", key: "Y", label: "Slip Tool", icon: <ArrowLeftRight size={15} strokeWidth={1.5} /> },
-  { id: "slide", key: "U", label: "Slide Tool", icon: <MoveHorizontal size={15} strokeWidth={1.5} /> },
-  { id: "hand", key: "H", label: "Hand Tool", icon: <Hand size={15} strokeWidth={1.5} /> },
-  { id: "zoom", key: "Z", label: "Zoom Tool", icon: <Search size={15} strokeWidth={1.5} /> },
-  { id: "text", key: "T", label: "Text / Title Tool", icon: <Type size={15} strokeWidth={1.5} /> },
+export const tools: [ToolId, string, LucideIcon, string][] = [
+  ["select", "Select", MousePointer2, "V"],
+  ["razor", "Razor", SplitCut, "C"],
+  ["ripple", "Ripple trim", ArrowRightToLine, "B"],
+  ["roll", "Rolling edit", SplitSquareHorizontal, "N"],
+  ["slip", "Slip", MoveHorizontal, "Y"],
+  ["slide", "Slide", ArrowLeftRight, "U"],
+  ["hand", "Pan", Hand, "H"],
+  ["zoom", "Zoom", ZoomIn, "Z"],
+  ["text", "Text", Letter, "T"],
 ];
-
-export const TimelinePanel: React.FC = () => {
-  const project = useStudioStore((s) => s.project);
-  const playheadUs = useStudioStore((s) => s.playheadUs);
-  const tool = useStudioStore((s) => s.tool);
-  const snapping = useStudioStore((s) => s.snapping);
-  const editMode = useStudioStore((s) => s.editMode);
-  const pxPerSec = useStudioStore((s) => s.pxPerSec);
-  const ariaAnnouncement = useStudioStore((s) => s.ariaAnnouncement);
-
-  const setTool = useStudioStore((s) => s.setTool);
-  const setSnapping = useStudioStore((s) => s.setSnapping);
-  const setEditMode = useStudioStore((s) => s.setEditMode);
-  const setPxPerSec = useStudioStore((s) => s.setPxPerSec);
-  const setScrollX = useStudioStore((s) => s.setScrollX);
-  const dispatch = useStudioStore((s) => s.dispatch);
-  const addPromptChip = useStudioStore((s) => s.addPromptChip);
-
-  if (!project) return null;
-  const selectedClip = findSelectedClip(project);
-  const fps = project.settings.fps ?? 30;
-
-  const zoomToFit = () => {
-    const durS = Math.max(
-      4,
-      project.tracks.reduce(
-        (m, t) => Math.max(m, ...t.clips.map((c) => (c.timeline_start_us + c.duration_us) / 1e6), 0),
-        0
-      )
-    );
-    setPxPerSec(Math.max(12, Math.min(300, 820 / durS)));
-    setScrollX(0);
-  };
-
+export const trackActions = (): MenuItem[] =>
+  (
+    [
+      ["video", "Video", Film],
+      ["audio", "Audio", AudioWave],
+      ["subtitle", "Text", Letter],
+    ] as [TrackKind, string, LucideIcon][]
+  ).map(([kind, label, icon]) => ({
+    label: "Add " + label.toLowerCase() + " track",
+    icon,
+    run: () => studio().dispatch({ type: "add_track", kind }),
+  }));
+function Toolbar() {
+  const p = useStudio((s) => s.project!);
+  const tool = useStudio((s) => s.tool),
+    snap = useStudio((s) => s.snapping),
+    mode = useStudio((s) => s.editMode);
+  const preview = useStudio((s) => s.inspectingPreview);
+  const px = useStudio((s) => s.pxPerSec);
+  const media = !!duration(p),
+    has = !!p.selected_clip_ids.length;
+  const Tool = tools.find((t) => t[0] === tool)![2];
+  const zoomMin = Math.max(0.025, Math.min(8, 500 / Math.max(1, duration(p) / SECOND)));
+  const limit = p.in_point_us == null || p.out_point_us == null;
   return (
-    <div className="rf-panel rf-timeline-shell">
-      {/* Floating Vertical Tool Rail at Timeline Left */}
-      <aside className="rf-tool-rail" aria-label="Timeline Tools">
-        {TOOLS.map((t) => (
-          <IconButton
-            key={t.id}
-            label={t.label}
-            shortcut={t.key}
-            side="right"
-            size="sm"
-            active={tool === t.id}
-            onClick={() => setTool(t.id)}
-          >
-            {t.icon}
-          </IconButton>
-        ))}
-      </aside>
-
-      {/* Main Timeline Column */}
-      <div className="rf-tl-main">
-        <div className="rf-tl-toolbar">
-          <div className="rf-toolbar-group">
-            <IconButton
-              label="Magnetic Snapping"
-              shortcut="S"
-              active={snapping}
-              onClick={() => setSnapping(!snapping)}
-            >
-              <Magnet size={15} strokeWidth={1.5} />
-            </IconButton>
-
-            <div className="rf-seg-group" role="group" aria-label="Edit Mode">
-              {(["overwrite", "ripple", "insert"] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  className={`rf-seg-btn ${editMode === m ? "is-active" : ""}`}
-                  onClick={() => setEditMode(m)}
-                >
-                  {m[0].toUpperCase() + m.slice(1)}
-                </button>
-              ))}
-            </div>
-
-            <span className="rf-v-sep" />
-
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => dispatch({ type: "add_track", kind: "video" })}
-              tooltip="Add Video Track"
-            >
-              <Plus size={12} /> V
-            </Button>
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => dispatch({ type: "add_track", kind: "audio" })}
-              tooltip="Add Audio Track"
-            >
-              <Plus size={12} /> A
-            </Button>
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => dispatch({ type: "add_marker", time_us: playheadUs, label: "Marker" })}
-              tooltip="Add Marker at Playhead"
-              shortcut="M"
-            >
-              <Bookmark size={12} />
-            </Button>
-
-            {selectedClip && (
-              <>
-                <span className="rf-v-sep" />
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  tooltip="Split Selected Clip at Playhead"
-                  shortcut="Cmd+K"
-                  onClick={() => dispatch({ type: "split_clip", clip_id: selectedClip.id, split_time_us: playheadUs })}
-                >
-                  <Scissors size={12} /> Split
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  tooltip="Mention Selected Clip in Agent Prompt"
-                  onClick={() =>
-                    addPromptChip({
-                      id: `chip-${selectedClip.id}`,
-                      kind: "clip",
-                      label: selectedClip.name,
-                      timecode: formatSmpteTimecode(selectedClip.timeline_start_us, fps),
-                      clip_id: selectedClip.id,
-                    })
-                  }
-                >
-                  <Sparkles size={12} className="rf-agent-icon" /> Ask Agent
-                </Button>
-                <IconButton
-                  label="Ripple Delete Selected Clip"
-                  shortcut="Shift+Del"
-                  variant="danger"
-                  size="xs"
-                  onClick={() => dispatch({ type: "remove_clip", clip_id: selectedClip.id, ripple: true })}
-                >
-                  <Trash2 size={13} />
-                </IconButton>
-              </>
-            )}
-          </div>
-
-          <div className="rf-toolbar-group">
-            <IconButton label="Zoom Out" size="xs" onClick={() => setPxPerSec(pxPerSec * 0.78)}>
-              <ZoomOut size={14} />
-            </IconButton>
-            <input
-              type="range"
-              className="rf-zoom-range"
-              min={12}
-              max={320}
-              value={pxPerSec}
-              aria-label="Timeline Zoom"
-              onChange={(e) => setPxPerSec(Number(e.target.value))}
-            />
-            <IconButton label="Zoom In" size="xs" onClick={() => setPxPerSec(pxPerSec * 1.28)}>
-              <ZoomIn size={14} />
-            </IconButton>
-            <IconButton label="Fit Timeline to Window" shortcut="\\" size="xs" onClick={zoomToFit}>
-              <Maximize2 size={13} />
-            </IconButton>
-          </div>
-        </div>
-
-        <TimelineCanvas />
-        <ReviewBar />
-
-        {/* Canvas Accessibility Layer */}
-        <div className="rf-sr-only" aria-live="polite" aria-atomic="true">
-          {ariaAnnouncement}
-        </div>
+    <div className="timeline-toolbar">
+      <div className="tool-group">
+        <Menu
+          label="Editing tool"
+          className="tool-picker selected"
+          items={tools.map(([id, label, icon, hint]) => ({
+            label,
+            icon,
+            hint,
+            active: tool === id,
+            run: () => studio().setTool(id),
+          }))}
+        >
+          <Tool size={17} fill={tool === "select" ? "currentColor" : "none"} />
+          <ChevronDown size={12} />
+        </Menu>
+        <i className="divider" />
+        <IconButton
+          label="Split at playhead"
+          shortcut="Ctrl K"
+          disabled={preview || !media}
+          onClick={() => split()}
+        >
+          <SplitCut size={17} />
+        </IconButton>
+        <IconButton
+          label="Duplicate"
+          shortcut="Ctrl D"
+          disabled={preview || !has}
+          onClick={() => duplicate()}
+        >
+          <Copy size={16} />
+        </IconButton>
+        <IconButton
+          label="Delete selection"
+          shortcut="Del"
+          disabled={preview || !has}
+          onClick={() => remove()}
+        >
+          <Trash2 size={17} />
+        </IconButton>
+        <i className="divider" />
+        <IconButton label="Add marker" shortcut="M" disabled={preview} onClick={mark}>
+          <AddMarker size={17} />
+        </IconButton>
+        <IconButton
+          label="Add text"
+          className="desktop-tool"
+          disabled={preview}
+          onClick={() => addText("Your title")}
+        >
+          <Letter size={17} />
+        </IconButton>
+        <Menu
+          label="More edits"
+          className="icon"
+          items={[
+            {
+              label: "Ripple delete",
+              hint: "Shift Del",
+              icon: Trash2,
+              disabled: !has || preview,
+              run: () => remove(true),
+            },
+            {
+              label: "Mark in",
+              hint: "I",
+              icon: ArrowRightFromLine,
+              run: () => studio().dispatch({ type: "set_in_out", in_point_us: studio().playheadUs }),
+            },
+            {
+              label: "Mark out",
+              hint: "O",
+              icon: ArrowRightToLine,
+              run: () => studio().dispatch({ type: "set_in_out", out_point_us: studio().playheadUs }),
+            },
+            { label: "Lift range", disabled: limit, run: () => changeRange("lift_range") },
+            { label: "Extract range", disabled: limit, run: () => changeRange("extract_range") },
+            {
+              label: "Clear in and out",
+              run: () => studio().dispatch({ type: "set_in_out", in_point_us: null, out_point_us: null }),
+            },
+            null,
+            ...trackActions(),
+          ]}
+        >
+          <Ellipsis size={18} />
+        </Menu>
+      </div>
+      <div className="spacer" />
+      <div className="tool-group right-tools">
+        <Menu
+          className="mode-picker"
+          label="Edit mode"
+          align="end"
+          items={(
+            [
+              ["insert", "Insert"],
+              ["overwrite", "Overwrite"],
+              ["ripple", "Ripple"],
+            ] as const
+          ).map(([id, label]) => ({
+            label,
+            active: mode === id,
+            run: () => patch({ editMode: id }),
+          }))}
+        >
+          <Insert size={16} />
+          {mode[0].toUpperCase() + mode.slice(1)}
+          <ChevronDown size={13} />
+        </Menu>
+        <IconButton label="Snapping" active={snap} shortcut="S" onClick={() => patch({ snapping: !snap })}>
+          <Snap size={17} />
+        </IconButton>
+        <i className="divider" />
+        <IconButton label="Zoom out" shortcut="−" onClick={() => zoom(1 / 1.35)}>
+          <ZoomOut size={17} />
+        </IconButton>
+        <Range
+          label="Timeline zoom"
+          min={Math.log(zoomMin)}
+          max={Math.log(1800)}
+          step={0.01}
+          value={Math.log(px)}
+          onChange={(n) => zoom(Math.exp(n) / px)}
+        />
+        <IconButton label="Zoom in" shortcut="+" onClick={() => zoom(1.35)}>
+          <ZoomIn size={17} />
+        </IconButton>
+        <IconButton label="Fit timeline" shortcut="\\" onClick={() => patch({ fit: true, scrollX: 0 })}>
+          <Maximize size={16} />
+        </IconButton>
       </div>
     </div>
   );
-};
+}
+export function TimelinePanel() {
+  return (
+    <section className="timeline panel" aria-label="Timeline">
+      <Toolbar />
+      <TimelineCanvas />
+    </section>
+  );
+}

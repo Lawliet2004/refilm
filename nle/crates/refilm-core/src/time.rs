@@ -1,7 +1,7 @@
 use thiserror::Error;
 
 /// Time in microseconds (1_000_000 = 1 second).
-/// Exact for 24, 25, 30, 50, 60 fps and avoids floating-point drift on long timelines.
+/// Convert through absolute frame indices to avoid drift from rounded frame durations.
 pub type TimeUs = i64;
 
 pub const US_PER_SEC: TimeUs = 1_000_000;
@@ -26,7 +26,7 @@ pub fn frame_to_us(frame: i64, fps: f64) -> TimeUs {
 }
 
 pub fn us_to_frame(us: TimeUs, fps: f64) -> i64 {
-    ((us as f64 / US_PER_SEC as f64) * fps).floor() as i64
+    (((us as f64 + 0.5) / US_PER_SEC as f64) * fps).floor() as i64
 }
 
 pub fn snap_to_frame(us: TimeUs, fps: f64) -> TimeUs {
@@ -50,7 +50,7 @@ pub fn format_smpte_timecode(us: TimeUs, fps: f64, drop_frame: bool) -> String {
         30.0
     };
     let nominal_fps = safe_fps.round().max(1.0) as u64;
-    let mut frame_num = ((abs_us / US_PER_SEC as f64) * safe_fps).floor() as u64;
+    let mut frame_num = (((abs_us + 0.5) / US_PER_SEC as f64) * safe_fps).floor() as u64;
 
     let is_df = drop_frame && (nominal_fps == 30 || nominal_fps == 60);
     if is_df {
@@ -149,4 +149,23 @@ pub fn parse_timecode(input: &str) -> Result<TimeUs, TimeParseError> {
         .parse()
         .map_err(|_| TimeParseError::InvalidFormat(input.to_string()))?;
     Ok(secs_to_us(secs))
+}
+
+#[cfg(test)]
+mod frame_boundaries {
+    use super::*;
+    #[test]
+    fn microsecond_rounding_preserves_frame_index() {
+        for fps in [23.976, 24.0, 25.0, 29.97, 30.0, 59.94, 60.0, 120.0] {
+            for f in [1, 2, 11, 131, 450, 7200, 120_003] {
+                let us = frame_to_us(f, fps);
+                assert_eq!(us_to_frame(us, fps), f);
+                assert_eq!(us_to_frame(us - 1, fps), f - 1);
+            }
+        }
+        assert_eq!(
+            format_smpte_timecode(frame_to_us(131, 24.), 24., false),
+            "00:00:05:11"
+        );
+    }
 }

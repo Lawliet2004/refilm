@@ -670,6 +670,8 @@ fn build_clip_command_common(cmd: &ClipCmd) -> anyhow::Result<Command> {
             source_in_us: source_in.as_deref().map(parse_timecode).transpose()?,
             duration_us: duration.as_deref().map(parse_timecode).transpose()?,
             text: None,
+            text_style: None,
+            audio: None,
         },
         ClipCmd::Split { clip_id, at } => Command::SplitClip {
             clip_id: clip_id.clone(),

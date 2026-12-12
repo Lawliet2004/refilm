@@ -27,7 +27,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       children,
       ...rest
     },
-    ref
+    ref,
   ) => {
     const btn = (
       <button
@@ -50,7 +50,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       );
     }
     return btn;
-  }
+  },
 );
 Button.displayName = "Button";
 
@@ -79,7 +79,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
       children,
       ...rest
     },
-    ref
+    ref,
   ) => {
     const btn = (
       <button
@@ -101,6 +101,6 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
         {disabled ? <span className="rf-disabled-wrap">{btn}</span> : btn}
       </Tooltip>
     );
-  }
+  },
 );
 IconButton.displayName = "IconButton";

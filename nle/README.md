@@ -15,12 +15,9 @@ Native Rust + WebGPU + Tauri v2 desktop Non-Linear Video Editor (NLE) engineered
 
 ## Desktop Frontend (`app/`)
 
-`nle/app/` is a Tauri v2 + React 19 + TypeScript studio workspace featuring:
-- Virtualized 60fps HTML5 Canvas timeline (`TimelineCanvas`)
-- WebGL Program Monitor (`WebGLMonitorCanvas`)
-- Dockable studio panels (`dockview`, Radix UI, Framer Motion, Zustand): Project Bin, Source/Program Monitors, Inspector, Effect Controls, Effects Browser, Lumetri Color & Scopes, Audio Mixer, Captions, History/Activity, and Proposal-First Agent Dock.
+The React 19 and Tauri editor opens with an editable sample reel. The media library, monitor and clip inspector sit above a scrollable canvas timeline with filmstrips, waveforms and title tracks. Adjust framing, audio, speed and color, or open **AI Assist** for local quick edits, a shot list, video generation and desktop connections.
 
-See [app/README.md](app/README.md) for the UI design tokens, layout wireframe, and keyboard shortcut map.
+See the [editor guide](app/README.md) for the first cut, shortcuts, approval workflow, account use and tests.
 
 ## Building & Running
 
@@ -28,7 +25,7 @@ See [app/README.md](app/README.md) for the UI design tokens, layout wireframe, a
 
 ```bash
 sudo apt-get install -y \
-  build-essential pkg-config ffmpeg \
+  build-essential pkg-config ffmpeg libssl-dev \
   libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
   librsvg2-dev libasound2-dev
 ```
@@ -48,13 +45,16 @@ Compiled binaries are placed in `nle/target/release/`:
 
 ### Launch Desktop App
 
+Install Node.js with npm and a current stable Rust toolchain. Run from the **repository root**.
+
 ```bash
-cd nle/app
-npm install
-npm run tauri dev     # Full native Tauri + Rust GPU engine
-# or:
-npm run dev           # Frontend-only Vite preview (with in-memory command bus reducer)
+./nle/studio           # Launch, building first if needed
+./nle/studio --build   # Rebuild after source changes
+./nle/studio --dev     # Desktop with hot reload
+./nle/studio --web     # Local browser preview
 ```
+
+The launcher builds the native CLI, MCP bridge and desktop editor. Keep the adjacent `reel/` media directory with the desktop binary. Use **AI Assist → Connect apps** to copy the absolute bridge command and check the listener. The local `REFILM_IPC_SOCKET` setting must match for both processes.
 
 ### Run Benchmarks
 
@@ -65,5 +65,5 @@ cargo run --release -p refilm-bench
 
 ## AI Agent Integration (`antigravity/`)
 
-- [`antigravity/SKILL.md`](antigravity/SKILL.md): Recommended inspect -> checkpoint -> viewport-verify -> dispatch -> export editing workflow.
+- [`antigravity/SKILL.md`](antigravity/SKILL.md): Compact queries, revision checks, approval and automatic editing.
 - [`antigravity/mcp.json`](antigravity/mcp.json): MCP server entry pointing to `./nle/target/release/refilm-mcp`.

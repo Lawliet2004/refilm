@@ -1,337 +1,348 @@
-import React, { useEffect, useState } from "react";
+import { CutAssist, ExportCut, Layout, LocalSave } from "./components/ui/StudioIcons";
 import { listen } from "@tauri-apps/api/event";
-import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { AnimatePresence, motion } from "framer-motion";
 import {
+  Check,
+  ChevronDown,
+  CircleAlert,
+  Clock3,
   Command,
   Cpu,
-  Download,
+  FilePlus2,
+  Files,
   FolderOpen,
+  FolderPlus,
   HardDrive,
-  Menu,
-  Moon,
+  History,
+  Keyboard,
+  LoaderCircle,
+  Menu as MenuIcon,
+  PanelLeft,
   PanelRight,
-  Plug,
+  Pencil,
   Redo2,
   RotateCcw,
   Save,
-  Share2,
-  Sparkles,
-  Sun,
+  SaveAll,
+  Settings2,
+  SlidersHorizontal,
   Undo2,
   Upload,
+  X,
 } from "lucide-react";
-import { WorkspaceLayout } from "./components/WorkspaceLayout";
-import { AgentDockPanel } from "./components/panels/AgentDockPanel";
-import { attachStudioShortcuts } from "./shortcuts";
-import { useStudioStore } from "./store/useStudioStore";
-import { isTauriRuntime } from "./engine/commandBus";
-import { PlaybackTick, Project, WorkspaceId } from "./types";
-import { TooltipProvider } from "./components/ui/Tooltip";
-import { Button, IconButton } from "./components/ui/Button";
-import { CollaboratorAvatar } from "./components/ui/Avatar";
+import { useEffect, useRef, useState } from "react";
+import { StudioModals } from "./components/modals/StudioModals";
+import { IconButton } from "./components/ui/Button";
+import { Menu, type MenuItem } from "./components/ui/Controls";
 import { ToastStack } from "./components/ui/Toast";
-import { CommandPalette } from "./components/ui/CommandPalette";
-import {
-  ConnectAgentModal,
-  ExportModal,
-  FirstRunModal,
-  ShareModal,
-} from "./components/modals/StudioModals";
+import { Tooltip, TooltipProvider } from "./components/ui/Tooltip";
+import { WorkspaceLayout } from "./components/WorkspaceLayout";
+import { isTauriRuntime } from "./engine/commandBus";
+import { attachStudioShortcuts } from "./shortcuts";
+import { flushRecovery, patch, studio, useStudioStore as useStudio } from "./store/useStudioStore";
+import { ExportProgress, IngestProgressEvent, PlaybackTick, Project } from "./types";
 
-const WORKSPACES: { id: WorkspaceId; label: string }[] = [
-  { id: "edit", label: "Edit" },
-  { id: "cut", label: "Cut" },
-  { id: "color", label: "Color" },
-  { id: "audio", label: "Audio" },
-  { id: "captions", label: "Captions" },
-  { id: "agent", label: "Agent" },
-];
+const desktop = isTauriRuntime();
+function Wordmark() {
+  return (
+    <span className="wordmark">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M2 2h12.5a7.1 7.1 0 0 1 2.66 13.68L22.1 22H16l-7.6-10.45h6.1a2.45 2.45 0 1 0 0-4.9H2ZM2 9h5v13H2Z" />
+      </svg>
+      ReFilm
+    </span>
+  );
+}
+function ProjectName() {
+  const name = useStudio((s) => s.project?.name);
+  const disk = useStudio((s) => s.diskState);
+  const [draft, setDraft] = useState<string | null>(null);
+  const cancel = useRef(false);
+  function edit() {
+    cancel.current = false;
+    setDraft(name ?? "");
+  }
+  const status =
+    disk === "saved"
+      ? "Saved on this device"
+      : disk === "saving"
+        ? "Saving on this device"
+        : "Recovery unavailable. Save a copy.";
+  return (
+    <div className="project-title">
+      {draft !== null ? (
+        <input
+          aria-label="Project name"
+          autoFocus
+          onFocus={(e) => e.target.select()}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          maxLength={120}
+          onBlur={() => {
+            if (!cancel.current && draft.trim() && draft.trim() !== name)
+              void studio().dispatch({ type: "rename_project", name: draft.trim() });
+            setDraft(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") cancel.current = true;
+            if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+          }}
+        />
+      ) : (
+        <button onClick={edit} className="name" title="Rename project">
+          {name}
+        </button>
+      )}
+      <Menu
+        label="Project options"
+        align="center"
+        className="project-options"
+        items={[
+          { label: "Rename project", icon: Pencil, run: edit },
+          { label: "Sequence settings", icon: SlidersHorizontal, run: () => studio().setDialog("sequence") },
+          { label: "Save project", icon: Save, run: () => studio().saveProject() },
+          { label: "Version history", icon: History, run: () => studio().setDialog("history") },
+        ]}
+      >
+        <ChevronDown size={15} />
+      </Menu>
+      <Tooltip label={status}>
+        <button className="autosave" aria-label={status} onClick={() => studio().saveProject()}>
+          {disk === "failed" ? (
+            <CircleAlert className="warning" size={17} />
+          ) : disk === "saving" ? (
+            <LoaderCircle className="spin" size={16} />
+          ) : (
+            <LocalSave size={16} />
+          )}
+        </button>
+      </Tooltip>
+    </div>
+  );
+}
+export function projectMenu(): MenuItem[] {
+  const s = studio();
+  return [
+    { label: "New project", hint: "Ctrl N", icon: FilePlus2, run: () => s.setDialog("new") },
+    { label: "Open project", hint: "Ctrl O", icon: FolderOpen, run: s.openProject },
+    { label: "Recent projects", icon: Clock3, run: () => s.setDialog("open") },
+    { label: "Save project", hint: "Ctrl S", icon: Save, run: () => s.saveProject() },
+    ...(desktop ? [{ label: "Save as…", icon: SaveAll, run: () => s.saveProject(true) }] : []),
+    { label: "Open sample project", icon: Files, run: () => s.setDialog("confirm") },
+    null,
+    { label: "Import media", icon: Upload, hint: "Ctrl I", run: s.importMedia },
+    { label: "Import folder", icon: FolderPlus, run: s.importFolder },
+    { label: "Sequence settings", icon: SlidersHorizontal, run: () => s.setDialog("sequence") },
+    { label: "Export video", hint: "Ctrl E", icon: ExportCut, run: () => s.setDialog("export") },
+    ...(desktop ? [{ label: "Export to Shotcut", icon: HardDrive, run: s.exportShotcutMlt }] : []),
+    null,
+    { label: "History", icon: Clock3, run: () => s.setDialog("history") },
+    { label: "Find a command", icon: Command, hint: "Ctrl P", run: () => s.setDialog("commands") },
+    { label: "Keyboard shortcuts", icon: Keyboard, hint: "?", run: () => s.setDialog("shortcuts") },
+    ...(desktop ? [{ label: "Hardware & drivers", icon: Cpu, run: () => s.setHardwareModalOpen(true) }] : []),
+    { label: "Preferences", icon: Settings2, run: () => s.setDialog("settings") },
+  ];
+}
+function Header() {
+  const history = useStudio((s) => s.history);
+  const index = useStudio((s) => s.undoIndex);
+  const pending = useStudio((s) => s.assistant.pending);
+  const planning = useStudio((s) => s.planning);
+  const left = useStudio((s) => s.libraryOpen),
+    right = useStudio((s) => s.inspectorOpen);
+  const render = useStudio((s) =>
+    s.exportJobs.find((j) => j.status === "rendering" || j.status === "queued"),
+  );
+  const previewing = useStudio((s) => s.inspectingPreview);
+  return (
+    <header className="topbar">
+      <div className="bar-left">
+        <Menu className="brand-button" label="ReFilm menu" items={projectMenu()}>
+          <Wordmark />
+          <ChevronDown size={14} />
+          <MenuIcon className="mobile-menu" size={19} />
+        </Menu>
+        <i className="divider" />
+        <IconButton
+          label="Undo"
+          disabled={index <= 0 || previewing}
+          shortcut="Ctrl Z"
+          onClick={() => studio().undo()}
+        >
+          <Undo2 size={18} />
+        </IconButton>
+        <IconButton
+          label="Redo"
+          disabled={index >= history.length - 1 || previewing}
+          shortcut="Ctrl Shift Z"
+          onClick={() => studio().redo()}
+        >
+          <Redo2 size={18} />
+        </IconButton>
+        <IconButton
+          className="history-button"
+          label="Edit history"
+          onClick={() => studio().setDialog("history")}
+        >
+          <History size={17} />
+        </IconButton>
+      </div>
+      <ProjectName />
+      <div className="bar-right">
+        <Menu
+          label="Workspace layout"
+          align="end"
+          className="layout-button"
+          items={[
+            {
+              label: "Media library",
+              icon: PanelLeft,
+              active: left,
+              run: () => patch({ libraryOpen: !left }),
+            },
+            {
+              label: "Inspector",
+              icon: PanelRight,
+              active: right,
+              run: () => patch({ inspectorOpen: !right }),
+            },
+            {
+              label: "Focus on playback",
+              icon: Layout,
+              run: () => patch({ libraryOpen: false, inspectorOpen: false }),
+            },
+            null,
+            {
+              label: "Reset layout",
+              icon: RotateCcw,
+              run: () => {
+                patch({ libraryOpen: true, inspectorOpen: true, fit: true });
+                window.dispatchEvent(new Event("reset-layout"));
+              },
+            },
+          ]}
+        >
+          <Layout size={19} />
+          <ChevronDown size={13} />
+        </Menu>
+        <i className="divider" />
+        <button
+          className={"assist-btn" + (pending ? " pending" : "")}
+          aria-label={pending ? "Review edits" : "AI Assist"}
+          onClick={() => studio().setDialog(pending ? "review" : "assistant")}
+        >
+          {planning ? <LoaderCircle size={16} className="spin" /> : <CutAssist size={16} />}
+          <span>{pending ? "Review edits" : planning ? "Working…" : "AI Assist"}</span>
+        </button>
+        <button className="primary export-button" onClick={() => studio().setDialog("export")}>
+          <ExportCut size={16} />
+          <span>{render ? Math.round(render.progress) + "%" : "Export"}</span>
+        </button>
+      </div>
+    </header>
+  );
+}
+function ReviewStrip() {
+  const draft = useStudio((s) => s.assistant.pending),
+    preview = useStudio((s) => s.inspectingPreview),
+    compare = useStudio((s) => s.compare);
+  if (!draft || !preview) return null;
+  return (
+    <div className="review-strip">
+      <CutAssist size={15} />
+      <b>{draft.summary}</b>
+      {(["before", "after"] as const).map((mode) => (
+        <button
+          key={mode}
+          className={compare === mode ? "selected" : ""}
+          onClick={() => studio().audition(mode)}
+        >
+          {mode}
+        </button>
+      ))}
+      <button onClick={() => studio().resolve(false)}>
+        <X size={14} />
+        Dismiss
+      </button>
+      <button className="primary" onClick={() => studio().resolve(true)}>
+        <Check size={14} />
+        Apply edit
+      </button>
+    </div>
+  );
+}
 
-export const App: React.FC = () => {
-  const project = useStudioStore((s) => s.project);
-  const engineInfo = useStudioStore((s) => s.engineInfo);
-  const activeWorkspace = useStudioStore((s) => s.activeWorkspace);
-  const collaborators = useStudioStore((s) => s.collaborators);
-  const agentDockOpen = useStudioStore((s) => s.agentDockOpen);
-  const theme = useStudioStore((s) => s.theme);
-  const uiScale = useStudioStore((s) => s.uiScale);
-  const fps = useStudioStore((s) => s.fps);
-  const renderMs = useStudioStore((s) => s.renderMs);
-  const exportJobs = useStudioStore((s) => s.exportJobs);
-
-  const init = useStudioStore((s) => s.init);
-  const setProjectFromEvent = useStudioStore((s) => s.setProjectFromEvent);
-  const applyTick = useStudioStore((s) => s.applyTick);
-  const refreshRenderBar = useStudioStore((s) => s.refreshRenderBar);
-  const importMedia = useStudioStore((s) => s.importMedia);
-  const openProject = useStudioStore((s) => s.openProject);
-  const saveProject = useStudioStore((s) => s.saveProject);
-  const undo = useStudioStore((s) => s.undo);
-  const redo = useStudioStore((s) => s.redo);
-  const dispatch = useStudioStore((s) => s.dispatch);
-  const setWorkspace = useStudioStore((s) => s.setWorkspace);
-  const setTheme = useStudioStore((s) => s.setTheme);
-  const setUiScale = useStudioStore((s) => s.setUiScale);
-  const setAgentDockOpen = useStudioStore((s) => s.setAgentDockOpen);
-  const setCommandPaletteOpen = useStudioStore((s) => s.setCommandPaletteOpen);
-  const setConnectAgentOpen = useStudioStore((s) => s.setConnectAgentOpen);
-  const setExportModalOpen = useStudioStore((s) => s.setExportModalOpen);
-  const setShareModalOpen = useStudioStore((s) => s.setShareModalOpen);
-
-  const [resetCounter, setResetCounter] = useState(0);
-  const [editingTitle, setEditingTitle] = useState(false);
-  const [titleDraft, setTitleDraft] = useState("");
-
+export function App() {
+  const projectId = useStudio((s) => s.project?.id);
+  const startupError = useStudio((s) => s.startupError);
+  const [dropping, setDropping] = useState(false);
   useEffect(() => {
-    init();
-    const detachKeys = attachStudioShortcuts();
-
-    if (!isTauriRuntime()) {
-      return () => detachKeys();
-    }
-
-    const unlistenProj = listen<Project>("project-updated", (e) => setProjectFromEvent(e.payload));
-    const unlistenTick = listen<PlaybackTick>("playback-tick", (e) => applyTick(e.payload));
-    const barTimer = window.setInterval(() => refreshRenderBar(), 1200);
-
+    const s = studio();
+    void s.init();
+    const detach = attachStudioShortcuts();
+    window.addEventListener("pagehide", flushRecovery);
+    const listeners = desktop
+      ? [
+          listen<Project>("project-updated", (e) => s.setProjectFromEvent(e.payload)),
+          listen<PlaybackTick>("playback-tick", (e) => s.applyTick(e.payload)),
+          listen<ExportProgress>("export-progress", (e) => s.applyExportProgress(e.payload)),
+          listen<IngestProgressEvent>("ingest-progress", (e) => s.applyIngestProgress(e.payload)),
+          listen("assistant-updated", () => s.refreshAssistant()),
+          listen<{ paths: string[] }>("tauri://drag-drop", (e) => s.importMediaPaths(e.payload.paths)),
+        ]
+      : [];
     return () => {
-      unlistenProj.then((fn) => fn());
-      unlistenTick.then((fn) => fn());
-      detachKeys();
-      window.clearInterval(barTimer);
+      window.removeEventListener("pagehide", flushRecovery);
+      detach();
+      for (const listener of listeners) void listener.then((fn) => fn());
     };
-  }, [init, setProjectFromEvent, applyTick, refreshRenderBar]);
-
-  if (!project) {
+  }, []);
+  if (!projectId)
     return (
-      <div className="rf-boot">
-        <div className="rf-boot-mark">Rf</div>
-        <div className="rf-boot-title">ReFilm Studio</div>
-        <div className="rf-muted-text">Loading timeline &amp; compositor...</div>
+      <div className="boot">
+        <Wordmark />
+        {startupError ? (
+          <>
+            <p>{startupError}</p>
+            <button className="secondary" onClick={() => studio().init()}>
+              Retry
+            </button>
+          </>
+        ) : (
+          <LoaderCircle className="spin" />
+        )}
       </div>
     );
-  }
-
-  const connectedAgents = collaborators.filter((c) => c.kind === "agent" && c.connected);
-  const activeRenderJob = exportJobs.find((j) => j.status === "rendering");
-
   return (
     <TooltipProvider>
-      <div className="rf-shell">
-        {/* 40px Top Bar */}
-        <header className="rf-topbar">
-          {/* Left: App Menu + Editable Project Name + Undo/Redo */}
-          <div className="rf-topbar-left">
-            <DropdownMenu.Root>
-              <DropdownMenu.Trigger asChild>
-                <button type="button" className="rf-brand-btn" aria-label="Application Menu">
-                  <span className="rf-brand-mark">Rf</span>
-                  <Menu size={13} strokeWidth={1.6} />
-                </button>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Portal>
-                <DropdownMenu.Content className="rf-menu" align="start" sideOffset={6}>
-                  <DropdownMenu.Item className="rf-menu-item" onSelect={() => importMedia()}>
-                    <Upload size={13} /> <span>Import Media...</span> <kbd className="rf-kbd">Cmd+I</kbd>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item className="rf-menu-item" onSelect={() => openProject()}>
-                    <FolderOpen size={13} /> <span>Open Project...</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item className="rf-menu-item" onSelect={() => saveProject()}>
-                    <Save size={13} /> <span>Save Project</span> <kbd className="rf-kbd">Cmd+S</kbd>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Separator className="rf-menu-sep" />
-                  <DropdownMenu.Item className="rf-menu-item" onSelect={() => setCommandPaletteOpen(true)}>
-                    <Command size={13} /> <span>Command Palette &amp; Shortcuts</span> <kbd className="rf-kbd">Cmd+P</kbd>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item className="rf-menu-item" onSelect={() => setResetCounter((c) => c + 1)}>
-                    <RotateCcw size={13} /> <span>Reset Workspace Layout</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Separator className="rf-menu-sep" />
-                  <DropdownMenu.Item className="rf-menu-item" onSelect={() => setTheme(theme === "dark" ? "light" : "dark")}>
-                    {theme === "dark" ? <Sun size={13} /> : <Moon size={13} />}
-                    <span>Switch to {theme === "dark" ? "Light" : "Dark"} Theme</span>
-                  </DropdownMenu.Item>
-                  <DropdownMenu.Item
-                    className="rf-menu-item"
-                    onSelect={() => setUiScale(uiScale === 1 ? 1.1 : uiScale === 1.1 ? 0.9 : 1)}
-                  >
-                    <span>UI Scale: {Math.round(uiScale * 100)}%</span>
-                  </DropdownMenu.Item>
-                </DropdownMenu.Content>
-              </DropdownMenu.Portal>
-            </DropdownMenu.Root>
-
-            {editingTitle ? (
-              <input
-                className="rf-title-input"
-                value={titleDraft}
-                autoFocus
-                aria-label="Project Name"
-                onChange={(e) => setTitleDraft(e.target.value)}
-                onBlur={() => {
-                  setEditingTitle(false);
-                  if (titleDraft.trim() && titleDraft.trim() !== project.name) {
-                    dispatch({ type: "rename_project", name: titleDraft.trim() });
-                  }
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    setEditingTitle(false);
-                    if (titleDraft.trim()) dispatch({ type: "rename_project", name: titleDraft.trim() });
-                  } else if (e.key === "Escape") {
-                    setEditingTitle(false);
-                  }
-                }}
-              />
-            ) : (
-              <button
-                type="button"
-                className="rf-project-name"
-                title="Click to rename project"
-                onClick={() => {
-                  setTitleDraft(project.name);
-                  setEditingTitle(true);
-                }}
-              >
-                {project.name}
-              </button>
-            )}
-
-            <span className="rf-v-sep" />
-            <IconButton label="Undo" shortcut="Cmd+Z" size="xs" onClick={() => undo()}>
-              <Undo2 size={14} strokeWidth={1.5} />
-            </IconButton>
-            <IconButton label="Redo" shortcut="Cmd+Shift+Z" size="xs" onClick={() => redo()}>
-              <Redo2 size={14} strokeWidth={1.5} />
-            </IconButton>
-          </div>
-
-          {/* Center: Workspace Tabs */}
-          <nav className="rf-ws-nav" aria-label="Workspaces">
-            {WORKSPACES.map((ws) => (
-              <button
-                key={ws.id}
-                type="button"
-                className={`rf-ws-tab ${activeWorkspace === ws.id ? "is-active" : ""} ${
-                  ws.id === "agent" ? "is-agent-tab" : ""
-                }`}
-                onClick={() => setWorkspace(ws.id)}
-              >
-                {ws.id === "agent" && <Sparkles size={11} strokeWidth={1.75} />}
-                {ws.label}
-              </button>
-            ))}
-          </nav>
-
-          {/* Right: Collaborator Avatars + Agent Dock Toggle + Share + Export */}
-          <div className="rf-topbar-right">
-            <div className="rf-avatar-stack" aria-label="Active Collaborators">
-              {collaborators.map((c) => (
-                <CollaboratorAvatar
-                  key={c.id}
-                  collaborator={c}
-                  onClick={() => (c.kind === "agent" ? setConnectAgentOpen(true) : setShareModalOpen(true))}
-                />
-              ))}
-            </div>
-
-            <IconButton
-              label="Toggle Agent Dock"
-              shortcut="Cmd+."
-              size="sm"
-              active={agentDockOpen}
-              onClick={() => setAgentDockOpen(!agentDockOpen)}
-            >
-              <PanelRight size={15} strokeWidth={1.5} />
-            </IconButton>
-
-            <Button variant="ghost" size="sm" onClick={() => setShareModalOpen(true)} tooltip="Share collaborative session">
-              <Share2 size={13} strokeWidth={1.5} /> Share
-            </Button>
-
-            <Button variant="primary" size="sm" onClick={() => setExportModalOpen(true)}>
-              <Download size={13} strokeWidth={1.75} /> Export
-            </Button>
-          </div>
-        </header>
-
-        {/* Main Workspace + Collapsible Agent Dock */}
-        <div className="rf-main-stage">
-          <div className="rf-workspace-area">
-            <WorkspaceLayout workspace={activeWorkspace} resetCounter={resetCounter} />
-          </div>
-
-          <AnimatePresence initial={false}>
-            {agentDockOpen && (
-              <motion.div
-                initial={{ width: 0, opacity: 0 }}
-                animate={{ width: 320, opacity: 1 }}
-                exit={{ width: 0, opacity: 0 }}
-                transition={{ duration: 0.22, ease: [0.2, 0.85, 0.25, 1] }}
-                className="rf-dock-drawer"
-              >
-                <AgentDockPanel />
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {/* 24px Status Bar */}
-        <footer className="rf-statusbar">
-          <div className="rf-status-group">
-            <span className="rf-status-item">
-              <Cpu size={11} strokeWidth={1.5} />
-              {engineInfo?.gpu ? `${renderMs.toFixed(1)} ms` : "CPU"}
-            </span>
-            <span className="rf-status-item">
-              <HardDrive size={11} strokeWidth={1.5} />
-              {project.use_proxies ? "Proxies ON" : "Originals"}
-            </span>
-            {activeRenderJob ? (
-              <span className="rf-status-item is-accent">
-                Rendering {activeRenderJob.filename} ({activeRenderJob.progress}%)
-              </span>
-            ) : (
-              <span className="rf-status-item">Cache Ready</span>
-            )}
-          </div>
-
-          <div className="rf-status-group">
-            <span className="rf-status-item rf-mono-val">
-              {project.settings.width}×{project.settings.height} · {fps > 0 ? `${fps.toFixed(0)}/` : ""}
-              {project.settings.fps} fps
-            </span>
-            <button
-              type="button"
-              className="rf-status-btn"
-              onClick={() => setConnectAgentOpen(true)}
-              title="Configure MCP agent connection"
-            >
-              <Plug size={11} className={connectedAgents.length > 0 ? "rf-agent-icon" : "rf-err-icon"} />
-              <span>
-                MCP: {connectedAgents.length > 0 ? `${connectedAgents.length} agent(s) live` : "Disconnected"}
-              </span>
-            </button>
-            <button
-              type="button"
-              className="rf-status-btn"
-              onClick={() => setCommandPaletteOpen(true)}
-            >
-              <Command size={11} /> Cmd+P
-            </button>
-          </div>
-        </footer>
-
-        {/* Overlays & Modals */}
-        <CommandPalette />
-        <ConnectAgentModal />
-        <ExportModal />
-        <FirstRunModal />
-        <ShareModal />
+      <div
+        className="studio"
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes("Files")) {
+            e.preventDefault();
+            setDropping(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (!e.relatedTarget) setDropping(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDropping(false);
+          if (e.dataTransfer.files.length) void studio().importDroppedFiles(e.dataTransfer.files);
+        }}
+      >
+        <Header />
+        <WorkspaceLayout />
+        <ReviewStrip />
+        <StudioModals />
         <ToastStack />
+        {dropping && (
+          <div className="file-drop">
+            <Upload size={32} />
+            Drop files to import
+          </div>
+        )}
       </div>
     </TooltipProvider>
   );
-};
+}

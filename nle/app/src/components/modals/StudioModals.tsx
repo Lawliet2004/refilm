@@ -1,425 +1,517 @@
-import React, { useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
 import {
+  Bookmark,
   Check,
-  Copy,
-  Download,
+  ChevronRight,
+  Clock3,
+  Command,
   Film,
-  Link2,
-  Plug,
-  Radio,
-  Shield,
-  Sparkles,
-  Upload,
-  X,
+  FolderOpen,
+  History,
+  Keyboard,
+  Monitor,
+  Moon,
+  Plus,
+  Search,
+  Settings2,
+  Sun,
+  Trash2,
 } from "lucide-react";
-import { useStudioStore } from "../../store/useStudioStore";
-import { getMcpConfigSnippets, invokeMcpTool, MCP_TOOL_DEFINITIONS } from "../../mcp/mcpServerStub";
-import { AgentPermission } from "../../types";
-import { Button } from "../ui/Button";
-import { CollaboratorAvatar } from "../ui/Avatar";
+import { useEffect, useState, type ReactNode } from "react";
+import { isTauriRuntime } from "../../engine/commandBus";
+import { createDemoProject, duration, emptyProject, formatSeconds, id } from "../../engine/demoProject";
+import { validateProject } from "../../engine/media";
+import { readRecent, type Recent } from "../../engine/recent";
+import { commands } from "../../shortcuts";
+import { patch, studio, useStudioStore as useStudio } from "../../store/useStudioStore";
+import { Modal, Select, Switch } from "../ui/Controls";
+import { Assistant, Review } from "./Assistant";
+import { ExportModal } from "./Export";
+import { HardwareDriversModal } from "./HardwareDriversModal";
 
-/* ==========================================================================
-   Connect Agent Modal (MCP Endpoint, Snippets, Connection Test, Permissions)
-   ========================================================================== */
-
-export const ConnectAgentModal: React.FC = () => {
-  const open = useStudioStore((s) => s.connectAgentOpen);
-  const setOpen = useStudioStore((s) => s.setConnectAgentOpen);
-  const engineInfo = useStudioStore((s) => s.engineInfo);
-  const collaborators = useStudioStore((s) => s.collaborators);
-  const setAgentPermission = useStudioStore((s) => s.setAgentPermission);
-  const toggleAgentConnected = useStudioStore((s) => s.toggleAgentConnected);
-  const pushToast = useStudioStore((s) => s.pushToast);
-
-  const [clientTab, setClientTab] = useState<"claudeCode" | "codex" | "antigravity">("claudeCode");
-  const [copied, setCopied] = useState(false);
-  const [testResult, setTestResult] = useState<string | null>(null);
-  const [testing, setTesting] = useState(false);
-
-  const endpoint = engineInfo?.ipc_socket || "ws://127.0.0.1:4891/mcp";
-  const snippets = getMcpConfigSnippets(endpoint);
-  const activeSnippet = snippets[clientTab];
-  const agents = collaborators.filter((c) => c.kind === "agent");
-
-  const copySnippet = () => {
-    navigator.clipboard?.writeText(activeSnippet);
-    setCopied(true);
-    pushToast({ kind: "success", title: "Copied MCP config snippet" });
-    window.setTimeout(() => setCopied(false), 1800);
-  };
-
-  const runTest = async () => {
-    setTesting(true);
-    setTestResult(null);
-    const res = await invokeMcpTool("get_project", {});
-    setTesting(false);
-    if (res.ok) {
-      setTestResult(`OK · Handshake verified (${MCP_TOOL_DEFINITIONS.length} tools active over Command Bus)`);
-    } else {
-      setTestResult(`Error · ${res.error?.message ?? "Connection failed"}`);
+const close = () => studio().setDialog(null);
+function Footer({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <button className="ghost-button" onClick={close}>
+        Cancel
+      </button>
+      {children}
+    </>
+  );
+}
+function Sequence({ create }: { create: boolean }) {
+  const p = useStudio((s) => s.project!);
+  const [name, rename] = useState(create ? "Untitled project" : p.name);
+  const [settings, update] = useState(create ? emptyProject().settings : p.settings);
+  const { width, height, fps } = settings;
+  const ratios = [
+    ["Landscape", 16, 9],
+    ["Portrait", 9, 16],
+    ["Square", 1, 1],
+    ["Social", 4, 5],
+    ["Classic", 4, 3],
+  ] as const;
+  const valid = !!name.trim() && [width, height].every((n) => n >= 16 && n <= 8192 && n % 2 === 0);
+  async function save() {
+    if (!valid) return;
+    try {
+      if (create) await studio().load(emptyProject(name.trim(), settings));
+      else if (await studio().dispatch({ type: "update_project_settings", name: name.trim(), settings }))
+        close();
+    } catch (e) {
+      studio().error("Could not save settings", e);
     }
-  };
-
+  }
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="rf-dialog-overlay" />
-        <Dialog.Content className="rf-modal rf-modal--wide">
-          <div className="rf-modal-head">
-            <div className="rf-modal-title-group">
-              <Plug size={16} strokeWidth={1.6} className="rf-agent-icon" />
-              <Dialog.Title className="rf-modal-title">Connect AI Agent (MCP)</Dialog.Title>
-            </div>
-            <Dialog.Close className="rf-icon-btn rf-icon-btn--ghost rf-icon-btn--xs" aria-label="Close">
-              <X size={15} />
-            </Dialog.Close>
-          </div>
-
-          <div className="rf-modal-body">
-            <div className="rf-field-block">
-              <label className="rf-field-label">Local MCP Endpoint</label>
-              <div className="rf-endpoint-row">
-                <code className="rf-endpoint-code">{endpoint}</code>
-                <Button variant="secondary" size="sm" onClick={runTest} disabled={testing}>
-                  <Radio size={13} /> {testing ? "Testing..." : "Test Connection"}
-                </Button>
-              </div>
-              {testResult && (
-                <div className={`rf-test-banner ${testResult.startsWith("OK") ? "is-ok" : "is-err"}`}>
-                  {testResult}
-                </div>
-              )}
-            </div>
-
-            <div className="rf-field-block">
-              <div className="rf-field-head">
-                <label className="rf-field-label">Client Configuration Snippet</label>
-                <div className="rf-seg-group">
-                  {(
-                    [
-                      ["claudeCode", "Claude Code"],
-                      ["codex", "Codex"],
-                      ["antigravity", "Antigravity"],
-                    ] as const
-                  ).map(([id, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`rf-seg-btn ${clientTab === id ? "is-active" : ""}`}
-                      onClick={() => setClientTab(id)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="rf-code-box">
-                <pre>{activeSnippet}</pre>
-                <Button variant="ghost" size="xs" className="rf-code-copy" onClick={copySnippet}>
-                  {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? "Copied" : "Copy"}
-                </Button>
-              </div>
-            </div>
-
-            <div className="rf-field-block">
-              <div className="rf-field-head">
-                <label className="rf-field-label">
-                  <Shield size={12} /> Per-Agent Permissions
-                </label>
-                <span className="rf-muted-text">All mutations share human undo &amp; respect track/range locks</span>
-              </div>
-              <div className="rf-agent-perm-list">
-                {agents.map((ag) => (
-                  <div key={ag.id} className="rf-agent-perm-row">
-                    <div className="rf-agent-perm-id">
-                      <CollaboratorAvatar collaborator={ag} size="md" />
-                      <div>
-                        <div className="rf-agent-perm-name">{ag.name}</div>
-                        <div className="rf-muted-text">{ag.status_detail}</div>
-                      </div>
-                    </div>
-                    <div className="rf-agent-perm-controls">
-                      <select
-                        className="rf-select"
-                        aria-label={`Permission for ${ag.name}`}
-                        value={ag.permission}
-                        onChange={(e) => setAgentPermission(ag.id, e.target.value as AgentPermission)}
-                      >
-                        <option value="read_only">Read-only</option>
-                        <option value="propose">Propose (Default)</option>
-                        <option value="direct">Direct Edit (Grouped Undo)</option>
-                      </select>
-                      <Button
-                        variant={ag.connected ? "secondary" : "agent"}
-                        size="xs"
-                        onClick={() => toggleAgentConnected(ag.id)}
-                      >
-                        {ag.connected ? "Disconnect" : "Reconnect"}
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-};
-
-/* ==========================================================================
-   Export Modal (Presets: YouTube, Shorts 9:16, ProRes, Custom + Render Queue)
-   ========================================================================== */
-
-const EXPORT_PRESETS = [
-  { id: "youtube", name: "YouTube 1080p", resolution: "1920×1080", fps: 30, codec: "H.264 High · 16 Mbps", estMb: 64, estSec: 12 },
-  { id: "shorts", name: "Shorts / Reels 9:16", resolution: "1080×1920", fps: 30, codec: "H.264 Vertical · 12 Mbps", estMb: 48, estSec: 9 },
-  { id: "prores", name: "Apple ProRes 422", resolution: "3840×2160", fps: 30, codec: "ProRes 422 HQ · 10-bit", estMb: 620, estSec: 28 },
-  { id: "custom", name: "Custom Master", resolution: "1920×1080", fps: 60, codec: "HEVC Main10 · 24 Mbps", estMb: 96, estSec: 18 },
-];
-
-export const ExportModal: React.FC = () => {
-  const open = useStudioStore((s) => s.exportModalOpen);
-  const setOpen = useStudioStore((s) => s.setExportModalOpen);
-  const project = useStudioStore((s) => s.project);
-  const exportJobs = useStudioStore((s) => s.exportJobs);
-  const enqueueExport = useStudioStore((s) => s.enqueueExport);
-
-  const [presetId, setPresetId] = useState("youtube");
-  const [filename, setFilename] = useState(`${project?.name ?? "export"}.mp4`);
-
-  const preset = EXPORT_PRESETS.find((p) => p.id === presetId) ?? EXPORT_PRESETS[0];
-
-  return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="rf-dialog-overlay" />
-        <Dialog.Content className="rf-modal rf-modal--wide">
-          <div className="rf-modal-head">
-            <div className="rf-modal-title-group">
-              <Download size={16} strokeWidth={1.6} />
-              <Dialog.Title className="rf-modal-title">Export Sequence</Dialog.Title>
-            </div>
-            <Dialog.Close className="rf-icon-btn rf-icon-btn--ghost rf-icon-btn--xs" aria-label="Close">
-              <X size={15} />
-            </Dialog.Close>
-          </div>
-
-          <div className="rf-modal-body">
-            <div className="rf-preset-grid">
-              {EXPORT_PRESETS.map((p) => (
+    <Modal
+      title={create ? "New project" : "Sequence settings"}
+      onClose={close}
+      icon={create ? Plus : Settings2}
+      footer={
+        <Footer>
+          <button type="submit" form="sequence" disabled={!valid} className="primary">
+            {create ? "Create project" : "Save changes"}
+          </button>
+        </Footer>
+      }
+    >
+      <form
+        id="sequence"
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <label className="field">
+          Project name
+          <input
+            className="field-input"
+            autoFocus
+            onFocus={(e) => e.target.select()}
+            value={name}
+            maxLength={120}
+            onChange={(e) => rename(e.target.value)}
+          />
+        </label>
+        <div className="field">
+          Aspect ratio
+          <div className="ratio-row">
+            {ratios.map(([label, w, h]) => {
+              const selected = Math.abs(width / height - w / h) < 0.001;
+              return (
                 <button
-                  key={p.id}
                   type="button"
-                  className={`rf-preset-card ${presetId === p.id ? "is-active" : ""}`}
-                  onClick={() => {
-                    setPresetId(p.id);
-                    const ext = p.id === "prores" ? "mov" : "mp4";
-                    setFilename(`${project?.name ?? "sequence"}_${p.id}.${ext}`);
-                  }}
-                >
-                  <div className="rf-preset-name">{p.name}</div>
-                  <div className="rf-preset-meta">
-                    {p.resolution} · {p.fps} fps
-                  </div>
-                  <div className="rf-preset-codec">{p.codec}</div>
-                </button>
-              ))}
-            </div>
-
-            <div className="rf-export-summary">
-              <div className="rf-export-file">
-                <label className="rf-field-label" htmlFor="export-filename">
-                  Output Filename
-                </label>
-                <input
-                  id="export-filename"
-                  className="rf-input"
-                  value={filename}
-                  onChange={(e) => setFilename(e.target.value)}
-                />
-              </div>
-              <div className="rf-export-stats">
-                <div>
-                  <span className="rf-muted-text">Est. Size</span>
-                  <strong className="rf-mono-val">~{preset.estMb} MB</strong>
-                </div>
-                <div>
-                  <span className="rf-muted-text">Est. Time</span>
-                  <strong className="rf-mono-val">~{preset.estSec}s</strong>
-                </div>
-              </div>
-            </div>
-
-            {exportJobs.length > 0 && (
-              <div className="rf-field-block">
-                <label className="rf-field-label">Render Queue ({exportJobs.length})</label>
-                <div className="rf-queue-list">
-                  {exportJobs.map((j) => (
-                    <div key={j.id} className="rf-queue-item">
-                      <div className="rf-queue-top">
-                        <span>{j.filename}</span>
-                        <span className="rf-mono-val">
-                          {j.status === "done" ? "Done" : `${j.progress}%`}
-                        </span>
-                      </div>
-                      <div className="rf-progress-track">
-                        <div className="rf-progress-fill" style={{ width: `${j.progress}%` }} />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="rf-modal-foot">
-            <Button variant="ghost" onClick={() => setOpen(false)}>
-              Close
-            </Button>
-            <Button
-              variant="primary"
-              onClick={() => enqueueExport(preset.name, filename, preset.resolution, preset.fps, preset.estMb)}
-            >
-              <Download size={13} /> Add to Render Queue
-            </Button>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-};
-
-/* ==========================================================================
-   First-Run Ingest Modal (Drop footage -> Rough cut with agent OR Edit myself)
-   ========================================================================== */
-
-export const FirstRunModal: React.FC = () => {
-  const open = useStudioStore((s) => s.firstRunOpen);
-  const setOpen = useStudioStore((s) => s.setFirstRunOpen);
-  const importDroppedFiles = useStudioStore((s) => s.importDroppedFiles);
-  const sendAgentPrompt = useStudioStore((s) => s.sendAgentPrompt);
-  const setAgentDockOpen = useStudioStore((s) => s.setAgentDockOpen);
-
-  const [dragOver, setDragOver] = useState(false);
-
-  return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="rf-dialog-overlay" />
-        <Dialog.Content className="rf-modal">
-          <div className="rf-modal-head">
-            <div className="rf-modal-title-group">
-              <Film size={16} strokeWidth={1.6} />
-              <Dialog.Title className="rf-modal-title">Import Media &amp; Start Cut</Dialog.Title>
-            </div>
-            <Dialog.Close className="rf-icon-btn rf-icon-btn--ghost rf-icon-btn--xs" aria-label="Close">
-              <X size={15} />
-            </Dialog.Close>
-          </div>
-
-          <div className="rf-modal-body">
-            <label
-              className={`rf-dropzone ${dragOver ? "is-dragover" : ""}`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragOver(true);
-              }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setDragOver(false);
-                if (e.dataTransfer.files.length > 0) {
-                  importDroppedFiles(e.dataTransfer.files);
-                }
-              }}
-            >
-              <Upload size={20} strokeWidth={1.5} />
-              <div className="rf-dropzone-title">Drop footage, audio, or stills here</div>
-              <div className="rf-muted-text">Auto-ingests proxies, waveforms, transcripts, and scene splits</div>
-              <input
-                type="file"
-                multiple
-                accept="video/*,audio/*,image/*"
-                className="rf-sr-only"
-                onChange={(e) => {
-                  if (e.target.files && e.target.files.length > 0) {
-                    importDroppedFiles(e.target.files);
+                  key={label}
+                  title={label}
+                  className={selected ? "selected" : ""}
+                  onClick={() =>
+                    update({
+                      ...settings,
+                      width: Math.round((w / Math.min(w, h)) * 540) * 2,
+                      height: Math.round((h / Math.min(w, h)) * 540) * 2,
+                    })
                   }
-                }}
+                >
+                  <span style={{ aspectRatio: w + "/" + h, ...(w > h ? { width: 31 } : { height: 24 }) }} />
+                  {w}∶{h}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="form-row">
+          {(["width", "height"] as const).map((k) => (
+            <label className="field" key={k}>
+              {k === "width" ? "Width" : "Height"}
+              <input
+                type="number"
+                className="field-input"
+                min={16}
+                max={8192}
+                step={2}
+                value={settings[k] || ""}
+                onChange={(e) => update({ ...settings, [k]: +e.target.value })}
               />
             </label>
-
-            <div className="rf-first-run-actions">
-              <Button
-                variant="agent"
-                size="md"
-                onClick={() => {
-                  setOpen(false);
-                  setAgentDockOpen(true);
-                  sendAgentPrompt("Assemble a rough cut from the media bin");
-                }}
-              >
-                <Sparkles size={14} /> Rough cut with an agent
-              </Button>
-              <Button variant="secondary" size="md" onClick={() => setOpen(false)}>
-                Edit myself
-              </Button>
-            </div>
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+          ))}
+          <label className="field">
+            Frame rate
+            <Select
+              value={String(fps)}
+              label="Frame rate"
+              options={[...new Set([23.976, 24, 25, 29.97, 30, 50, 59.94, 60, 120, fps])].map((v) => [
+                String(v),
+                v + " fps",
+              ])}
+              onChange={(v) => update({ ...settings, fps: +v })}
+            />
+          </label>
+        </div>
+        {!valid && <p className="warning">Enter a name and even dimensions between 16 and 8192 pixels.</p>}
+        {create && <p>Your current cut will stay in Recent projects on this device.</p>}
+      </form>
+    </Modal>
   );
-};
-
-/* ==========================================================================
-   Share Modal
-   ========================================================================== */
-
-export const ShareModal: React.FC = () => {
-  const open = useStudioStore((s) => s.shareModalOpen);
-  const setOpen = useStudioStore((s) => s.setShareModalOpen);
-  const project = useStudioStore((s) => s.project);
-  const pushToast = useStudioStore((s) => s.pushToast);
-  const link = `refilm://session/${project?.id ?? "launch-v04"}?mode=review`;
-
+}
+function SearchCommands({ shortcuts }: { shortcuts: boolean }) {
+  const [filter, setFilter] = useState("");
+  const list = commands.filter((c) => (c.label + " " + c.keys).toLowerCase().includes(filter.toLowerCase()));
+  const [cursor, setCursor] = useState(0);
+  const run = (i: number) => {
+    if (list[i]) {
+      close();
+      void list[i].run();
+    }
+  };
+  useEffect(() => {
+    document.getElementById("command-" + cursor)?.scrollIntoView({ block: "nearest" });
+  }, [cursor]);
   return (
-    <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="rf-dialog-overlay" />
-        <Dialog.Content className="rf-modal">
-          <div className="rf-modal-head">
-            <div className="rf-modal-title-group">
-              <Link2 size={16} strokeWidth={1.6} />
-              <Dialog.Title className="rf-modal-title">Share Collaborative Session</Dialog.Title>
-            </div>
-            <Dialog.Close className="rf-icon-btn rf-icon-btn--ghost rf-icon-btn--xs" aria-label="Close">
-              <X size={15} />
-            </Dialog.Close>
-          </div>
-          <div className="rf-modal-body">
-            <p className="rf-muted-text">
-              Invite human editors or reviewers to view timecoded comments and A/B agent proposals.
-            </p>
-            <div className="rf-endpoint-row">
-              <code className="rf-endpoint-code">{link}</code>
-              <Button
-                variant="primary"
-                size="sm"
+    <Modal
+      title={shortcuts ? "Keyboard shortcuts" : "Find a command"}
+      onClose={close}
+      icon={shortcuts ? Keyboard : Command}
+    >
+      <label className="command-search">
+        <Search size={17} />
+        <input
+          placeholder="Search actions and shortcuts"
+          aria-label="Search actions and shortcuts"
+          autoFocus
+          value={filter}
+          onChange={(e) => {
+            setFilter(e.target.value);
+            setCursor(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") run(cursor);
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              setCursor(Math.max(0, Math.min(list.length - 1, cursor + (e.key === "ArrowDown" ? 1 : -1))));
+            }
+          }}
+        />
+      </label>
+      <div className="command-list scroll">
+        {list.map((c, i) => (
+          <button
+            id={"command-" + i}
+            className={i === cursor ? "current" : ""}
+            key={c.keys}
+            onClick={() => run(i)}
+            onPointerMove={() => setCursor(i)}
+          >
+            {c.label}
+            <kbd>{c.keys}</kbd>
+          </button>
+        ))}
+        {!list.length && <p className="empty">No matching commands.</p>}
+      </div>
+    </Modal>
+  );
+}
+function HistoryModal() {
+  const history = useStudio((s) => s.history);
+  return (
+    <Modal title="Edit history" icon={History} onClose={close}>
+      <p>Select an edit to return to that point in this session.</p>
+      <div className="list-row-group">
+        {[...history].reverse().map((h) => (
+          <button
+            key={h.index}
+            className={"list-row" + (h.current ? " current" : "")}
+            onClick={() => {
+              void studio().jumpToHistory(h.index);
+              close();
+            }}
+          >
+            <span className="mono">{String(h.index + 1).padStart(2, "0")}</span>
+            <span>{h.label}</span>
+            <small>{h.actor_name ?? "You"}</small>
+            {h.current ? <Check size={16} /> : <ChevronRight size={16} />}
+          </button>
+        ))}
+      </div>
+    </Modal>
+  );
+}
+function RecentModal() {
+  const [items, set] = useState<Recent[] | null>(null);
+  const p = useStudio((s) => s.project!);
+  useEffect(() => {
+    readRecent()
+      .then(set)
+      .catch(() => set([]));
+  }, []);
+  const rows = items?.filter((row) => row.project.id !== p.id || row.projectPath !== studio().projectPath);
+  return (
+    <Modal
+      title="Recent projects"
+      icon={Clock3}
+      onClose={close}
+      footer={
+        <button className="secondary" onClick={() => studio().openProject()}>
+          <FolderOpen size={15} />
+          Open from file
+        </button>
+      }
+    >
+      <p>Recovery copies of the last 12 projects closed on this device.</p>
+      <div className="list-row-group">
+        {rows?.map((r) => (
+          <button
+            className="list-row"
+            key={r.modified}
+            onClick={async () => {
+              try {
+                await studio().load(validateProject(r.project), r.projectPath);
+              } catch (e) {
+                studio().error("Open failed", e);
+              }
+            }}
+          >
+            <Film size={16} />
+            <span>{r.project.name}</span>
+            <small>
+              {formatSeconds(duration(r.project))} · {new Date(r.modified).toLocaleDateString()}
+            </small>
+            <ChevronRight size={16} />
+          </button>
+        ))}
+        {!rows?.length && (
+          <p className="empty">{items ? "No other projects yet." : "Looking for projects…"}</p>
+        )}
+      </div>
+    </Modal>
+  );
+}
+function Preferences() {
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme);
+  const snap = useStudio((s) => s.snapping);
+  const q = useStudio((s) => s.qualityDivisor);
+  const proxies = useStudio((s) => s.project!.use_proxies);
+  return (
+    <Modal title="Preferences" icon={Settings2} onClose={close}>
+      <div className="stack">
+        <div className="pref">
+          <h3>Appearance</h3>
+          <div className="pill-options">
+            {(["dark", "light"] as const).map((t) => (
+              <button
+                key={t}
+                className={t === theme ? "selected" : ""}
                 onClick={() => {
-                  navigator.clipboard?.writeText(link);
-                  pushToast({ kind: "success", title: "Session link copied" });
+                  document.documentElement.dataset.theme = t;
+                  setTheme(t);
+                  try {
+                    localStorage.setItem("refilm.theme", t);
+                  } catch {
+                    /* Session only */
+                  }
                 }}
               >
-                <Copy size={13} /> Copy Link
-              </Button>
-            </div>
+                {t === "dark" ? <Moon size={15} /> : <Sun size={15} />}
+                {t === "dark" ? "Dark" : "Light"}
+              </button>
+            ))}
           </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        </div>
+        <div className="pref">
+          <h3>Preview resolution</h3>
+          <Select
+            label="Preview resolution"
+            value={String(q)}
+            onChange={(v) => studio().setQuality(+v)}
+            options={[
+              ["1", "Full"],
+              ["2", "Half"],
+              ["4", "Quarter"],
+            ]}
+          />
+        </div>
+        <div className="pref">
+          <h3>Snap to clips and markers</h3>
+          <Switch
+            label="Snap to clips and markers"
+            checked={snap}
+            onChange={(snapping) => patch({ snapping })}
+          />
+        </div>
+        {isTauriRuntime() && (
+          <>
+            <div className="pref">
+              <h3>Use proxies for playback</h3>
+              <Switch
+                label="Use proxies"
+                checked={!!proxies}
+                onChange={(enabled) => studio().dispatch({ type: "set_use_proxies", enabled })}
+              />
+            </div>
+            <button
+              className="secondary"
+              onClick={() => {
+                close();
+                studio().setHardwareModalOpen(true);
+              }}
+            >
+              <Monitor size={16} />
+              Hardware & drivers
+            </button>
+          </>
+        )}
+        <button className="secondary" onClick={() => studio().setDialog("shortcuts")}>
+          <Keyboard size={16} />
+          Keyboard shortcuts
+        </button>
+      </div>
+    </Modal>
   );
-};
+}
+function Marker() {
+  const m = useStudio((s) => s.project?.markers.find((a) => a.id === s.editingMarker));
+  const [label, rename] = useState(m?.label ?? "");
+  const [color, pick] = useState(m?.color ?? "#ffc179");
+  if (!m) return null;
+  const remove = { type: "remove_marker", marker_id: m.id };
+  return (
+    <Modal
+      title="Edit marker"
+      icon={Bookmark}
+      onClose={close}
+      footer={
+        <>
+          <button
+            className="ghost-button"
+            onClick={() => {
+              void studio().dispatch(remove);
+              close();
+            }}
+          >
+            <Trash2 size={15} />
+            Remove
+          </button>
+          <div className="spacer" />
+          <button
+            className="primary"
+            disabled={!label.trim()}
+            onClick={() => {
+              void studio().dispatch({
+                type: "batch",
+                label: "Edit marker",
+                commands: [remove, { type: "add_marker", label, color, time_us: m.time_us }],
+              });
+              close();
+            }}
+          >
+            Save marker
+          </button>
+        </>
+      }
+    >
+      <div className="form-row">
+        <input type="color" aria-label="Marker color" value={color} onChange={(e) => pick(e.target.value)} />
+        <input
+          className="field-input"
+          aria-label="Label"
+          style={{ flex: 1 }}
+          value={label}
+          onChange={(e) => rename(e.target.value)}
+        />
+      </div>
+    </Modal>
+  );
+}
+function DeleteMedia() {
+  const p = useStudio((s) => s.project!),
+    asset = useStudio((s) => s.removingAsset);
+  const a = p.assets.find((a) => a.id === asset);
+  const count = p.tracks.flatMap((t) => t.clips).filter((c) => c.asset_id === asset).length;
+  return (
+    <Modal
+      title="Remove media?"
+      onClose={close}
+      footer={
+        <Footer>
+          <button
+            className="destructive"
+            onClick={async () => {
+              if (await studio().dispatch({ type: "remove_media", asset_id: asset })) {
+                if (studio().sourceAssetId === asset) studio().openInSource(null);
+                close();
+              }
+            }}
+          >
+            Remove
+          </button>
+        </Footer>
+      }
+    >
+      <p>
+        This removes {a?.name} from the project
+        {count ? " and " + count + " linked clip" + (count !== 1 ? "s" : "") + " from the timeline" : ""}. The
+        original file stays on disk.
+      </p>
+    </Modal>
+  );
+}
+function Sample() {
+  return (
+    <Modal
+      title="Open Alpine Escape?"
+      onClose={close}
+      footer={
+        <Footer>
+          <button
+            className="primary"
+            onClick={() =>
+              studio()
+                .load({ ...createDemoProject(), id: id("sample") })
+                .catch((e) => studio().error("Open failed", e))
+            }
+          >
+            Open sample
+          </button>
+        </Footer>
+      }
+    >
+      <p>
+        Explore the 28-second sample cut with its video, titles, music, and ambient sound. Your current
+        project will stay in Recent projects.
+      </p>
+    </Modal>
+  );
+}
+export function StudioModals() {
+  const dialog = useStudio((s) => s.dialog);
+  const hardware = useStudio((s) => s.hardwareModalOpen);
+  if (hardware) return <HardwareDriversModal />;
+  switch (dialog) {
+    case "new":
+    case "sequence":
+      return <Sequence create={dialog === "new"} />;
+    case "confirm":
+      return <Sample />;
+    case "open":
+      return <RecentModal />;
+    case "commands":
+    case "shortcuts":
+      return <SearchCommands shortcuts={dialog === "shortcuts"} />;
+    case "history":
+      return <HistoryModal />;
+    case "deleteMedia":
+      return <DeleteMedia />;
+    case "marker":
+      return <Marker />;
+    case "settings":
+      return <Preferences />;
+    case "export":
+      return <ExportModal />;
+    case "review":
+      return <Review />;
+    case "assistant":
+      return <Assistant />;
+    default:
+      return null;
+  }
+}

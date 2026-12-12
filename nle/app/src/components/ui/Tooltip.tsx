@@ -1,5 +1,5 @@
-import React from "react";
 import * as RadixTooltip from "@radix-ui/react-tooltip";
+import React from "react";
 
 export const TooltipProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <RadixTooltip.Provider delayDuration={500} skipDelayDuration={120}>

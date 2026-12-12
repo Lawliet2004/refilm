@@ -1,317 +1,565 @@
-import React, { useState } from "react";
-import { ChevronDown, ChevronRight, Diamond, SlidersHorizontal, Sparkles } from "lucide-react";
-import { findSelectedClip, useStudioStore } from "../../store/useStudioStore";
-import { DEFAULT_COLOR, DEFAULT_TRANSFORM } from "../../engine/demoProject";
-import { formatSmpteTimecode, gainToDb } from "../../types";
-import { ScrubInput, Slider } from "../ui/ScrubInput";
-import { Button } from "../ui/Button";
+import { Grade } from "../ui/StudioIcons";
+import {
+  Activity,
+  ChevronDown,
+  ChevronRight,
+  Diamond,
+  FlipHorizontal2,
+  FlipVertical2,
+  RotateCcw,
+  RotateCw,
+  Settings2,
+  SlidersHorizontal,
+  Volume2,
+  X,
+} from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { clamp, DEFAULT_COLOR, DEFAULT_TRANSFORM, SECOND, titleStyle } from "../../engine/demoProject";
+import { property } from "../../engine/frame";
+import { propertyEdit } from "../../engine/properties";
+import {
+  findSelectedClip,
+  patch,
+  studio,
+  toolProject,
+  useStudioStore as useStudio,
+  type Edit,
+  type InspectorTab,
+} from "../../store/useStudioStore";
+import type { Clip, ColorGrade, TextStyle, Transform } from "../../types";
+import { IconButton } from "../ui/Button";
+import { Numeric, Range, Select, Switch } from "../ui/Controls";
 
-type InspectorTab = "video" | "audio" | "color" | "text" | "speed" | "effects" | "keyframes";
-
-const Section: React.FC<{ title: string; defaultOpen?: boolean; children: React.ReactNode }> = ({
-  title,
-  defaultOpen = true,
+function Section({
+  name,
   children,
-}) => {
-  const [open, setOpen] = useState(defaultOpen);
+  reset,
+  collapsed = false,
+}: {
+  name: string;
+  children: ReactNode;
+  reset?: () => void;
+  collapsed?: boolean;
+}) {
+  const [open, toggle] = useState(!collapsed);
   return (
-    <div className="rf-insp-section">
-      <button type="button" className="rf-insp-section-head" onClick={() => setOpen(!open)}>
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-        <span>{title}</span>
-      </button>
-      {open && <div className="rf-insp-section-body">{children}</div>}
+    <section className="property-section">
+      <div className="section-title">
+        <button aria-expanded={open} onClick={() => toggle(!open)}>
+          {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+          <h3>{name}</h3>
+        </button>
+        {reset && open && (
+          <IconButton size="xs" label={"Reset " + name.toLowerCase()} onClick={reset}>
+            <RotateCcw size={14} />
+          </IconButton>
+        )}
+      </div>
+      {open && <div className="property-list">{children}</div>}
+    </section>
+  );
+}
+function Row({ label, children, extra }: { label: string; children: ReactNode; extra?: ReactNode }) {
+  return (
+    <div className="property-row">
+      <span>{label}</span>
+      <div className="values">{children}</div>
+      {extra}
     </div>
   );
-};
-
-export const InspectorPanel: React.FC = () => {
-  const project = useStudioStore((s) => s.project);
-  const playheadUs = useStudioStore((s) => s.playheadUs);
-  const dispatch = useStudioStore((s) => s.dispatch);
-  const [tab, setTab] = useState<InspectorTab>("video");
-
-  const clip = findSelectedClip(project);
-  const fps = project?.settings.fps ?? 30;
-
-  if (!clip) {
-    return (
-      <div className="rf-panel rf-insp-empty">
-        <SlidersHorizontal size={20} strokeWidth={1.5} className="rf-muted-icon" />
-        <div className="rf-empty-title">No clip selected</div>
-        <div className="rf-muted-text">Select a clip on the timeline to inspect Video, Audio, Color, Speed, or Keyframes.</div>
-      </div>
-    );
+}
+function Key({ clip, keys, label }: { clip: Clip; keys: string[]; label: string }) {
+  const time = useStudio((s) => clamp(s.playheadUs - clip.timeline_start_us, 0, clip.duration_us));
+  const on = keys.some((key) => clip.keyframes[key]?.some((k) => Math.abs(k.time_us - time) < 1000));
+  function toggle() {
+    const commands = keys.map((key) => {
+      const [part, attr] = key.split(".");
+      const props = (part === "transform" ? clip.transform : clip.color) as unknown as Record<string, number>;
+      return {
+        type: on ? "remove_keyframe" : "set_keyframe",
+        clip_id: clip.id,
+        property: key,
+        value: property(clip, key, time, props[attr]),
+        local_time_us: on
+          ? (clip.keyframes[key]?.find((k) => Math.abs(k.time_us - time) < 1000)?.time_us ?? time)
+          : time,
+        easing: "ease_in_out",
+      };
+    });
+    void studio().dispatch({
+      type: "batch",
+      label: (on ? "Remove " : "Add ") + label.toLowerCase() + " keyframe",
+      commands,
+    });
   }
-
-  const localTimeUs = Math.max(0, playheadUs - clip.timeline_start_us);
-  const updateTransform = (patch: Partial<typeof clip.transform>) =>
-    dispatch({ type: "update_transform", clip_id: clip.id, transform: patch }, { silent: true });
-  const updateColor = (patch: Partial<typeof clip.color>) =>
-    dispatch({ type: "update_color", clip_id: clip.id, color: patch }, { silent: true });
-  const updateAudio = (patch: Partial<typeof clip.audio>) =>
-    dispatch({ type: "update_audio", clip_id: clip.id, audio: patch }, { silent: true });
-  const toggleKf = (prop: string, value: number) =>
-    dispatch({ type: "set_keyframe", clip_id: clip.id, property: prop, time_us: localTimeUs, value });
-
   return (
-    <div className="rf-panel rf-insp-panel">
-      {/* Selected Clip Header */}
-      <div className="rf-insp-header">
-        <div className="rf-insp-clip-name" title={clip.name}>
-          {clip.name}
-        </div>
-        <span className="rf-mono-val">{formatSmpteTimecode(clip.duration_us, fps)}</span>
-      </div>
+    <IconButton
+      size="xs"
+      className="diamond"
+      label={(on ? "Remove " : "Add ") + label.toLowerCase() + " keyframe"}
+      active={on}
+      onClick={toggle}
+    >
+      <Diamond size={13} fill={on ? "currentColor" : "none"} />
+    </IconButton>
+  );
+}
 
-      {/* Contextual Tabs */}
-      <div className="rf-insp-tabs" role="tablist" aria-label="Inspector Domains">
-        {(
-          [
-            ["video", "Video"],
-            ["audio", "Audio"],
-            ["color", "Color"],
-            ["text", "Text"],
-            ["speed", "Speed"],
-            ["effects", "FX"],
-            ["keyframes", "KF"],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className={`rf-insp-tab ${tab === id ? "is-active" : ""}`}
-            onClick={() => setTab(id)}
+interface SliderProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  unit?: string;
+  update: (n: number) => void;
+  extra?: ReactNode;
+  preview?: (value: number) => void;
+}
+function Slider({ label, value, unit, min, max, step = 1, update, extra, preview }: SliderProps) {
+  const [temp, draft] = useState<number | null>(null);
+  const shown = temp ?? value;
+  function commit(n: number) {
+    draft(null);
+    update(n);
+  }
+  return (
+    <Row label={label} extra={extra}>
+      <Range
+        label={label}
+        value={shown}
+        min={min}
+        max={max}
+        step={step}
+        onChange={(n) => {
+          draft(n);
+          preview?.(n);
+        }}
+        onCommit={commit}
+      />
+      <Numeric
+        label={label + " value"}
+        value={shown}
+        min={min}
+        max={max}
+        step={step}
+        unit={unit}
+        onChange={commit}
+      />
+    </Row>
+  );
+}
+function ClipProperties({ clip: c, tab }: { clip: Clip; tab: InspectorTab }) {
+  const p = useStudio(toolProject)!;
+  const props = c.transform;
+  const { width: w, height: h } = p.settings;
+  const rotation = props.rotation_deg;
+  const key = (label: string, ...keys: string[]) => <Key clip={c} keys={keys} label={label} />;
+  const edit = (type: string, fields: Edit) => studio().dispatch({ type, clip_id: c.id, ...fields });
+  const transform = (t: Partial<Transform>) =>
+    studio().dispatch(propertyEdit(c, "transform", t, studio().playheadUs).command);
+  const color = (color: Partial<ColorGrade>) =>
+    studio().dispatch(propertyEdit(c, "color", color, studio().playheadUs).command);
+  const audio = (audio: Partial<Clip["audio"]>) => edit("update_audio", { audio });
+  const crop = c.crop ?? { left: 0, right: 0, top: 0, bottom: 0, feather: 0 };
+  const textStyle = c.text_style ?? titleStyle(c.asset_id === "subtitle");
+  const style = (s: Partial<TextStyle>) =>
+    edit("update_clip_text", { style: { ...textStyle, ...s }, text: c.text });
+  const scale = (x: number) => ({
+    scale_x: (Math.sign(props.scale_x || 1) * x) / 100,
+    scale_y: (Math.sign(props.scale_y || 1) * x) / 100,
+  });
+  const [text, setText] = useState(c.text ?? "");
+  useEffect(() => setText(c.text ?? ""), [c.text]);
+  const preview = (key: "transform" | "color", prop: (n: number) => object) => (value: number) => {
+    const fields = prop(value);
+    patch({ liveClip: propertyEdit(c, key, fields, studio().playheadUs).preview });
+  };
+  const timeline = useStudio((s) => (Object.keys(c.keyframes).length ? s.playheadUs : 0));
+  const kf = (name: string, fallback: number) => property(c, name, timeline - c.timeline_start_us, fallback);
+  const controls = (
+    <Section name="Transform" reset={() => transform({ ...DEFAULT_TRANSFORM, opacity: props.opacity })}>
+      <Slider
+        label="Scale"
+        value={Math.abs(kf("transform.scale_x", props.scale_x)) * 100}
+        min={5}
+        max={300}
+        unit="%"
+        update={(v) => transform(scale(v))}
+        preview={preview("transform", scale)}
+        extra={key("Scale", "transform.scale_x", "transform.scale_y")}
+      />
+      <Row label="Position" extra={key("Position", "transform.x", "transform.y")}>
+        <Numeric
+          label="Position X"
+          prefix="X"
+          value={Math.round(kf("transform.x", props.x) * w)}
+          onChange={(x) => transform({ x: x / w })}
+        />
+        <Numeric
+          label="Position Y"
+          prefix="Y"
+          value={Math.round(kf("transform.y", props.y) * h)}
+          onChange={(y) => transform({ y: y / h })}
+        />
+      </Row>
+      <Slider
+        label="Rotation"
+        min={-180}
+        max={180}
+        value={kf("transform.rotation_deg", rotation)}
+        unit="°"
+        update={(rotation_deg) => transform({ rotation_deg })}
+        preview={preview("transform", (rotation_deg) => ({ rotation_deg }))}
+        extra={key("Rotation", "transform.rotation_deg")}
+      />
+      <Row label="Flip & rotate">
+        <div className="flip-buttons">
+          <IconButton
+            label="Flip horizontal"
+            active={props.scale_x < 0}
+            onClick={() => transform({ scale_x: -props.scale_x })}
           >
-            {label}
+            <FlipHorizontal2 size={17} />
+          </IconButton>
+          <IconButton
+            label="Flip vertical"
+            active={props.scale_y < 0}
+            onClick={() => transform({ scale_y: -props.scale_y })}
+          >
+            <FlipVertical2 size={17} />
+          </IconButton>
+          <IconButton
+            label="Rotate left 90 degrees"
+            onClick={() => transform({ rotation_deg: ((rotation + 450) % 360) - 180 })}
+          >
+            <RotateCcw size={15} />
+          </IconButton>
+          <IconButton
+            label="Rotate right 90 degrees"
+            onClick={() => transform({ rotation_deg: ((rotation + 630) % 360) - 180 })}
+          >
+            <RotateCw size={15} />
+          </IconButton>
+        </div>
+      </Row>
+    </Section>
+  );
+  if (tab === "Audio")
+    return (
+      <>
+        <Section name="Volume" reset={() => audio({ gain: 1, pan: 0, muted: false })}>
+          <Slider
+            label="Gain"
+            min={0}
+            max={200}
+            unit="%"
+            value={c.audio.gain * 100}
+            update={(v) => audio({ gain: v / 100 })}
+          />
+          <Slider
+            label="Pan"
+            min={-100}
+            max={100}
+            value={c.audio.pan * 100}
+            update={(v) => audio({ pan: v / 100 })}
+          />
+          <Row label="Mute">
+            <Switch label="Mute clip" checked={c.audio.muted} onChange={(muted) => audio({ muted })} />
+          </Row>
+        </Section>
+        <Section name="Fades" reset={() => audio({ fade_in_us: 0, fade_out_us: 0 })}>
+          {(["fade_in_us", "fade_out_us"] as const).map((name, i) => (
+            <Slider
+              key={name}
+              label={i ? "Fade out" : "Fade in"}
+              min={0}
+              max={Math.min(10, c.duration_us / SECOND)}
+              step={0.1}
+              unit="s"
+              value={c.audio[name] / SECOND}
+              update={(v) => audio({ [name]: Math.round(v * SECOND) })}
+            />
+          ))}
+        </Section>
+        <button className="secondary inspect-action" onClick={() => studio().setTab("Mixer")}>
+          <SlidersHorizontal size={15} />
+          Open mixer
+        </button>
+      </>
+    );
+  if (tab === "Color")
+    return (
+      <>
+        <Section name="Color adjustment" reset={() => color(DEFAULT_COLOR)}>
+          {(["exposure", "contrast", "saturation", "temperature", "tint", "vignette"] as const).map(
+            (name, i) => {
+              const label = name.charAt(0).toUpperCase() + name.slice(1);
+              const ev = name === "exposure",
+                unit = ev ? 1 : 100;
+              return (
+                <Slider
+                  key={name}
+                  label={label}
+                  value={kf("color." + name, c.color[name]) * unit}
+                  min={[-2, 0, 0, -100, -100, 0][i]}
+                  max={[2, 200, 200, 100, 100, 100][i]}
+                  step={ev ? 0.05 : 1}
+                  update={(v) => color({ [name]: v / unit })}
+                  preview={preview("color", (v) => ({ [name]: v / unit }))}
+                  extra={i < 4 ? key(label, "color." + name) : undefined}
+                />
+              );
+            },
+          )}
+        </Section>
+        <Section name="Light & detail" collapsed>
+          {(["shadows", "highlights", "whites", "blacks", "vibrance", "sharpen"] as const).map((n) => (
+            <Slider
+              key={n}
+              label={n[0].toUpperCase() + n.slice(1)}
+              value={c.color[n] * 100}
+              min={n === "sharpen" ? 0 : -100}
+              max={100}
+              update={(v) => color({ [n]: v / 100 })}
+              preview={preview("color", (v) => ({ [n]: v / 100 }))}
+            />
+          ))}
+        </Section>
+        <button className="secondary inspect-action" onClick={() => studio().setTab("Scopes")}>
+          <Activity size={15} />
+          Video scopes
+        </button>
+        <button className="secondary inspect-action" onClick={() => studio().setTab("Filters")}>
+          <Grade size={15} />
+          Browse filters
+        </button>
+      </>
+    );
+  if (tab === "Speed")
+    return (
+      <>
+        <Section name="Playback speed" reset={() => edit("set_clip_speed", { speed: 1 })}>
+          <Slider
+            label="Speed"
+            value={c.speed}
+            unit="×"
+            min={0.1}
+            max={8}
+            step={0.05}
+            update={(speed) => edit("set_clip_speed", { speed })}
+          />
+          <div className="segments">
+            {[0.25, 0.5, 1, 1.5, 2, 4].map((speed) => (
+              <button
+                key={speed}
+                className={c.speed === speed ? "selected" : ""}
+                onClick={() => edit("set_clip_speed", { speed })}
+              >
+                {speed}×
+              </button>
+            ))}
+          </div>
+          <Row label="Duration">
+            <span className="mono">{(c.duration_us / SECOND).toFixed(2)} s</span>
+          </Row>
+        </Section>
+      </>
+    );
+  if (tab === "Text")
+    return (
+      <>
+        <Section name="Text" reset={() => style(titleStyle(c.asset_id === "subtitle"))}>
+          <textarea
+            className="text-editor"
+            aria-label="Text content"
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              patch({ liveClip: { ...c, text: e.target.value } });
+            }}
+            onBlur={() => {
+              if (c.text !== text) void edit("update_clip_text", { text, style: textStyle });
+              else patch({ liveClip: null });
+            }}
+          />
+          <Slider
+            label="Font size"
+            value={textStyle.font_size}
+            min={12}
+            max={200}
+            update={(font_size) => style({ font_size })}
+          />
+          <Row label="Color">
+            <input
+              type="color"
+              aria-label="Text color"
+              value={textStyle.color}
+              onChange={(e) => style({ color: e.target.value })}
+            />
+            <Select
+              label="Text alignment"
+              value={textStyle.align}
+              options={["left", "center", "right"]}
+              onChange={(align) => style({ align: align as TextStyle["align"] })}
+            />
+          </Row>
+          <Slider
+            label="Backdrop"
+            value={textStyle.bg_opacity * 100}
+            min={0}
+            max={100}
+            unit="%"
+            update={(v) => style({ bg_opacity: v / 100 })}
+          />
+          <Slider
+            label="Height"
+            value={textStyle.position_y * 100}
+            min={0}
+            max={100}
+            unit="%"
+            update={(v) => style({ position_y: v / 100 })}
+          />
+        </Section>
+        {controls}
+      </>
+    );
+  return (
+    <>
+      {controls}
+      <Section
+        name="Blending"
+        reset={() => {
+          void studio().dispatch({
+            type: "batch",
+            label: "Reset blending",
+            commands: [
+              { type: "update_transform", clip_id: c.id, transform: { opacity: 1 } },
+              { type: "set_clip_blend_mode", clip_id: c.id, blend_mode: "normal" },
+            ],
+          });
+        }}
+      >
+        <Row label="Blend mode">
+          <Select
+            label="Blend mode"
+            value={c.blend_mode}
+            options={[
+              ["normal", "Normal"],
+              ["multiply", "Multiply"],
+              ["screen", "Screen"],
+              ["overlay", "Overlay"],
+              ["add", "Add"],
+              ["soft_light", "Soft light"],
+              ["difference", "Difference"],
+            ]}
+            onChange={(blend_mode) => edit("set_clip_blend_mode", { blend_mode })}
+          />
+        </Row>
+        <Slider
+          label="Opacity"
+          min={0}
+          max={100}
+          value={kf("transform.opacity", props.opacity) * 100}
+          unit="%"
+          update={(v) => transform({ opacity: v / 100 })}
+          preview={preview("transform", (v) => ({ opacity: v / 100 }))}
+          extra={key("Opacity", "transform.opacity")}
+        />
+      </Section>
+      <Section
+        name="Crop"
+        collapsed
+        reset={() => edit("update_clip_crop", { crop: { left: 0, right: 0, top: 0, bottom: 0, feather: 0 } })}
+      >
+        {(["left", "right", "top", "bottom"] as const).map((n) => (
+          <Slider
+            key={n}
+            label={n[0].toUpperCase() + n.slice(1)}
+            unit="%"
+            value={crop[n] * 100}
+            min={0}
+            max={49}
+            update={(v) => edit("update_clip_crop", { crop: { [n]: v / 100 } })}
+          />
+        ))}
+      </Section>
+      <Section name="Transitions" collapsed>
+        {(["in", "out"] as const).map((edge) => (
+          <Row key={edge} label={edge === "in" ? "Start" : "End"}>
+            <button className="secondary" onClick={() => studio().setTab("Transitions")}>
+              {c[edge === "in" ? "transition_in" : "transition_out"]?.kind.replaceAll("_", " ") ??
+                "Add transition"}
+            </button>
+          </Row>
+        ))}
+      </Section>
+    </>
+  );
+}
+export function InspectorPanel() {
+  const p = useStudio(toolProject)!;
+  const c = findSelectedClip(p);
+  const active = useStudio((s) => s.inspector),
+    preview = useStudio((s) => s.inspectingPreview);
+  const track = p.tracks.find((t) => t.clips.some((item) => item.id === c?.id));
+  const a = p.assets.find((a) => a.id === c?.asset_id);
+  const tabs: InspectorTab[] =
+    c?.text != null
+      ? ["Text", "Video"]
+      : track?.kind === "audio"
+        ? ["Audio", "Speed"]
+        : ["Video", "Audio", "Speed", "Color"];
+  const tab = tabs.includes(active) ? active : tabs[0];
+  return (
+    <>
+      <div className="inspector-tabs" role="tablist" aria-label="Clip properties">
+        {tabs.map((name) => (
+          <button
+            key={name}
+            role="tab"
+            aria-selected={name === tab}
+            onClick={() => patch({ inspector: name })}
+          >
+            {name}
           </button>
         ))}
+        <div className="spacer" />
+        <IconButton
+          className="close-inspector"
+          label="Close inspector"
+          onClick={() => patch({ inspectorOpen: false, focusedPanel: null })}
+        >
+          <X size={15} />
+        </IconButton>
       </div>
-
-      <div className="rf-insp-scroll">
-        {tab === "video" && (
-          <>
-            <Section title="Transform">
-              <ScrubInput
-                label="Position X"
-                value={clip.transform.x}
-                min={-1920}
-                max={1920}
-                step={2}
-                precision={0}
-                suffix=" px"
-                defaultValue={DEFAULT_TRANSFORM.x}
-                hasKeyframe={Boolean(clip.keyframes.x?.length)}
-                onToggleKeyframe={() => toggleKf("x", clip.transform.x)}
-                onChange={(x) => updateTransform({ x })}
-              />
-              <ScrubInput
-                label="Position Y"
-                value={clip.transform.y}
-                min={-1080}
-                max={1080}
-                step={2}
-                precision={0}
-                suffix=" px"
-                defaultValue={DEFAULT_TRANSFORM.y}
-                hasKeyframe={Boolean(clip.keyframes.y?.length)}
-                onToggleKeyframe={() => toggleKf("y", clip.transform.y)}
-                onChange={(y) => updateTransform({ y })}
-              />
-              <ScrubInput
-                label="Scale"
-                value={clip.transform.scale_x * 100}
-                min={10}
-                max={400}
-                step={1}
-                precision={1}
-                suffix="%"
-                defaultValue={100}
-                hasKeyframe={Boolean(clip.keyframes.scale?.length)}
-                onToggleKeyframe={() => toggleKf("scale", clip.transform.scale_x)}
-                onChange={(pct) => updateTransform({ scale_x: pct / 100, scale_y: pct / 100 })}
-              />
-              <ScrubInput
-                label="Rotation"
-                value={clip.transform.rotation_deg}
-                min={-360}
-                max={360}
-                step={1}
-                precision={1}
-                suffix="°"
-                defaultValue={0}
-                hasKeyframe={Boolean(clip.keyframes.rotation?.length)}
-                onToggleKeyframe={() => toggleKf("rotation", clip.transform.rotation_deg)}
-                onChange={(rotation_deg) => updateTransform({ rotation_deg })}
-              />
-            </Section>
-            <Section title="Compositing">
-              <ScrubInput
-                label="Opacity"
-                value={clip.transform.opacity * 100}
-                min={0}
-                max={100}
-                step={1}
-                precision={0}
-                suffix="%"
-                defaultValue={100}
-                hasKeyframe={Boolean(clip.keyframes.opacity?.length)}
-                onToggleKeyframe={() => toggleKf("opacity", clip.transform.opacity)}
-                onChange={(pct) => updateTransform({ opacity: pct / 100 })}
-              />
-            </Section>
-          </>
-        )}
-
-        {tab === "audio" && (
-          <Section title="Volume & Fades">
-            <div className="rf-prop-row">
-              <span className="rf-prop-label">Gain Readout</span>
-              <span className="rf-mono-val">{gainToDb(clip.audio.gain)}</span>
+      <div className="scroll properties">
+        {c ? (
+          tab === "Audio" && !a?.has_audio ? (
+            <div className="empty">
+              <Volume2 />
+              <b>This clip has no audio</b>
+              <button className="secondary" onClick={() => studio().setTab("Audio")}>
+                Browse audio
+              </button>
             </div>
-            <Slider
-              label="Level"
-              value={clip.audio.gain}
-              min={0}
-              max={2}
-              step={0.02}
-              precision={2}
-              defaultValue={1}
-              onChange={(gain) => updateAudio({ gain })}
-            />
-            <Slider
-              label="Pan"
-              value={clip.audio.pan}
-              min={-1}
-              max={1}
-              step={0.05}
-              precision={2}
-              defaultValue={0}
-              onChange={(pan) => updateAudio({ pan })}
-            />
-            <ScrubInput
-              label="Fade In"
-              value={clip.audio.fade_in_us / 1e6}
-              min={0}
-              max={5}
-              step={0.1}
-              precision={2}
-              suffix=" s"
-              defaultValue={0}
-              onChange={(s) => updateAudio({ fade_in_us: Math.round(s * 1e6) })}
-            />
-            <ScrubInput
-              label="Fade Out"
-              value={clip.audio.fade_out_us / 1e6}
-              min={0}
-              max={5}
-              step={0.1}
-              precision={2}
-              suffix=" s"
-              defaultValue={0}
-              onChange={(s) => updateAudio({ fade_out_us: Math.round(s * 1e6) })}
-            />
-          </Section>
-        )}
-
-        {tab === "color" && (
-          <>
-            <Section title="Basic Correction">
-              <Slider label="Exposure" value={clip.color.exposure} min={-2} max={2} step={0.05} defaultValue={DEFAULT_COLOR.exposure} onChange={(exposure) => updateColor({ exposure })} />
-              <Slider label="Contrast" value={clip.color.contrast} min={-1} max={1} step={0.05} defaultValue={DEFAULT_COLOR.contrast} onChange={(contrast) => updateColor({ contrast })} />
-              <Slider label="Saturation" value={clip.color.saturation} min={0} max={2} step={0.05} defaultValue={DEFAULT_COLOR.saturation} onChange={(saturation) => updateColor({ saturation })} />
-              <Slider label="Temperature" value={clip.color.temperature} min={-1} max={1} step={0.05} defaultValue={DEFAULT_COLOR.temperature} onChange={(temperature) => updateColor({ temperature })} />
-              <Slider label="Vignette" value={clip.color.vignette} min={0} max={1} step={0.05} defaultValue={DEFAULT_COLOR.vignette} onChange={(vignette) => updateColor({ vignette })} />
-            </Section>
-            <Section title="Tone" defaultOpen={false}>
-              <Slider label="Highlights" value={clip.color.highlights} min={-1} max={1} step={0.05} defaultValue={0} onChange={(highlights) => updateColor({ highlights })} />
-              <Slider label="Shadows" value={clip.color.shadows} min={-1} max={1} step={0.05} defaultValue={0} onChange={(shadows) => updateColor({ shadows })} />
-              <Slider label="Sharpen" value={clip.color.sharpen} min={0} max={1} step={0.05} defaultValue={0} onChange={(sharpen) => updateColor({ sharpen })} />
-            </Section>
-          </>
-        )}
-
-        {tab === "text" && (
-          <Section title="Title / Caption Copy">
-            <textarea
-              className="rf-textarea"
-              rows={4}
-              placeholder="Enter on-screen title or caption text..."
-              value={clip.text ?? ""}
-              onChange={(e) => dispatch({ type: "set_clip_text", clip_id: clip.id, text: e.target.value }, { silent: true })}
-            />
-            <div className="rf-muted-text">Edits render live on the Program Monitor.</div>
-          </Section>
-        )}
-
-        {tab === "speed" && (
-          <Section title="Time Remapping">
-            <ScrubInput
-              label="Playback Speed"
-              value={clip.speed * 100}
-              min={10}
-              max={400}
-              step={5}
-              precision={0}
-              suffix="%"
-              defaultValue={100}
-              onChange={(pct) => dispatch({ type: "set_clip_speed", clip_id: clip.id, speed: pct / 100 })}
-            />
-            <div className="rf-speed-presets">
-              {[0.5, 0.8, 1, 1.5, 2].map((sp) => (
-                <Button
-                  key={sp}
-                  variant={Math.abs(clip.speed - sp) < 0.02 ? "primary" : "secondary"}
-                  size="xs"
-                  onClick={() => dispatch({ type: "set_clip_speed", clip_id: clip.id, speed: sp })}
-                >
-                  {sp}x
-                </Button>
-              ))}
-            </div>
-          </Section>
-        )}
-
-        {tab === "effects" && (
-          <Section title={`Applied Effects (${clip.effects.length})`}>
-            {clip.effects.length === 0 ? (
-              <div className="rf-muted-text">No effects applied. Choose one from the Effects tab in the Media Bin.</div>
-            ) : (
-              clip.effects.map((fx) => (
-                <div key={fx.id} className="rf-fx-chip-row">
-                  <Sparkles size={12} className="rf-muted-icon" />
-                  <span>{fx.kind}</span>
-                  <span className="rf-status-pill is-ok">Active</span>
-                </div>
-              ))
-            )}
-          </Section>
-        )}
-
-        {tab === "keyframes" && (
-          <Section title="Clip Keyframes">
-            {Object.keys(clip.keyframes).length === 0 ? (
-              <div className="rf-muted-text">Click any diamond icon next to a Video property to add a keyframe at the playhead.</div>
-            ) : (
-              Object.entries(clip.keyframes).map(([prop, list]) => (
-                <div key={prop} className="rf-kf-group">
-                  <div className="rf-kf-group-title">{prop}</div>
-                  {list.map((kf, idx) => (
-                    <div key={idx} className="rf-kf-row">
-                      <Diamond size={10} fill="currentColor" className="rf-accent-icon" />
-                      <span className="rf-mono-val">{formatSmpteTimecode(kf.time_us, fps)}</span>
-                      <span className="rf-mono-val">{kf.value.toFixed(2)}</span>
-                      <span className="rf-muted-text">{kf.easing}</span>
-                    </div>
-                  ))}
-                </div>
-              ))
-            )}
-          </Section>
+          ) : (
+            <fieldset disabled={preview || track?.locked}>
+              {track?.locked && <p className="notice">Unlock {track.name} to make edits.</p>}
+              <ClipProperties clip={c} tab={tab} key={c.id + tab} />
+            </fieldset>
+          )
+        ) : (
+          <div className="empty">
+            <Settings2 />
+            <b>Select a clip to edit</b>
+            <p>Click a clip on the timeline to see its controls here.</p>
+            <button className="secondary" onClick={() => studio().setDialog("sequence")}>
+              Sequence settings
+            </button>
+          </div>
         )}
       </div>
-    </div>
+    </>
   );
-};
+}

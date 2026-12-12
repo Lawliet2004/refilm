@@ -1,89 +1,43 @@
-# ReFilm Studio — Collaborative Human + Agent NLE Frontend
+# ReFilm Studio
 
-## Design Rationale
-ReFilm Studio is built around a single principle: **pro-grade NLE density without AI-dashboard gimmicks**.
+From the repository root, run `./nle/studio` to launch the desktop editor. It builds on first use. Use `./nle/studio --build` after changing the source, `--dev` for hot reload, or `--web` for a local browser preview. See the [Linux prerequisites](../README.md#building--running).
 
-- **5-Step Neutral Surface Ladder**: `#0E0F11` (app backdrop / matte) through `#2A2D33` (floating menus & modals) keeps color grading accurate and eliminates eye fatigue. Text stays off pure white (`#E6E8EB` primary, `#9AA0A9` secondary, `#6B717B` tertiary).
-- **Strict Human vs. Agent Semantic Split**: Electric blue-violet (`#6C7CFF`) is reserved exclusively for human focus, selection outlines, playhead, and primary actions. Warm amber (`#E5A04B`) is reserved exclusively for AI agent activity, rounded-square agent avatars, dashed ghost proposals, and lock overlays. They are never mixed.
-- **Unified Command Bus**: Both GUI interactions and MCP agent tools mutate the same OpenTimelineIO-like project document through `executeCommandBus`. Every edit carries actor attribution, respects human-placed track/clip/range locks, and shares one undo/redo stack.
-- **Proposal-First Collaboration**: Agents default to Proposal mode—staging dashed amber ghost hunks directly on the Canvas timeline. Editors can A/B compare in the Program Monitor, accept hunk-by-hunk, or switch an agent to Direct mode where multi-step edits land as a single grouped undo step.
-- **Canvas-First 60fps Timeline**: Tracks, waveforms, keyframes, locks, collaborator ghost playheads, and proposal diffs are rendered on a virtualized HTML5 Canvas—never DOM-per-clip—so 100+ clips and 20+ tracks stay responsive.
+## Make a first cut
 
-## Layout Wireframe
-```text
-+---------------------------------------------------------------------------------------------------+
-| [Rf v] Launch_Film_v04_Cut  [Undo][Redo]   [Edit|Cut|Color|Audio|Captions|Agent]   (AR)[AG][CC] [Share] [Export] |  40px
-+----------------------+-------------------------------------------+--------------------+-----------+
-| Media|FX|Tr|Titles   |                                           | Inspector          | Agent Dock|
-| [Search...] [Grid]   |             Program Monitor               | Video|Audio|Color  | [AG][Prop]|
-| [All][A-Roll][B-Roll]|        +-------------------------+        | > Transform        | Chat|Hist |
-| +-------+ +-------+  |        |  Active Video + Captions|        |   Pos X  [ 0 px]<> | > Plan    |
-| | 00:14 | | 00:11 |  |        |  On-canvas Transform Box|        |   Pos Y  [ 0 px]<> |  [x] Read |
-| +-------+ +-------+  |        +-------------------------+        |   Scale  [100 %]<> |  [x] Scan |
-| [CC][Faces]     [+]  |  00:00:06:12  [ [ ] ]  |< < [>] > >|  Fit |   Rot    [ 0.0°]<> |  [x] Stage|
-+---+------------------+-------------------------------------------+--------------------+           |
-| V | [Mag][Ovr|Rip|Ins] [+V][+A][M] [Split][Ask Agent]   [- === +]                     | [Chips]   |
-| C +-------------+---------------------------------------------------------------------+ [Prompt..] |
-| B | V2 [M][S][L]|              [==== B003_Desk_Overhead (0.8x)(FX) ====]              |   [Send]  |
-| N | V1 [M][S][L]| [== A001_Studio_Intro ==][== SCR_Walkthrough ==][== A002_Outro ==]  |           |
-| Y | S1 [M][S][L]|    [Title]   [--- PROPOSED CAPTION (dashed amber) ---]              |           |
-| U | A1 [M][S][L]| [~~~~~ A001 DX ~~~~~][~~~~~ SCR DX ~~~~~][~~~~~ A002 DX ~~~~~]      |           |
-| H | A2 [M][S][L]| [~~~~~~~~~~~~~~~~~~ Ambient_Pulse_118bpm ~~~~~~~~~~~~~~~~~~~~]      |           |
-| Z |             |             [ AG Proposal | 1/2 | Compare: B | Reject | Accept All ]|           |
-+---+-------------+---------------------------------------------------------------------+-----------+
-| CPU 1.8ms · Proxies ON · Cache Ready                         1920x1080 · 30fps · MCP: 2 live · Cmd+P |  24px
-+---------------------------------------------------------------------------------------------------+
+1. Try the editable [Alpine Escape project](DEMO.md) or start a blank project with **Ctrl N**.
+2. Choose **Import** or drag media into the library.
+3. Preview a source. Use **I** and **O** to select the part to insert.
+4. Drag clips onto the timeline. Drag an edge to trim or press **Ctrl K** to split at the playhead.
+5. Select a clip to change framing, speed, sound or color in the inspector.
+6. Save the project with **Ctrl S**. Keep the original media available. A `.refilm` file stores edits and references to media.
+7. Open **Export** with **Ctrl E**. Check the range, format and resolution before rendering.
+
+Press **Space** to play or pause. Use **J**, **K**, **L** to shuttle, **←** or **→** to step one frame and **Shift** with either arrow to move ten. **M** adds a marker. **S** toggles snapping. **Shift Delete** closes a gap after deleting. **Ctrl Z** undoes an edit and **Ctrl Shift Z** redoes it. **?** shows shortcuts and **Ctrl P** finds commands.
+
+Desktop uses the local media engine. Local transcription needs a detected Shotcut bundle with `whisper-cli` and a GGML model, for example under `~/.cache/refilm/whisper`. Browser projects use local browser storage. The browser offers MP4 or WebM according to encoder support.
+
+## AI Assist
+
+Open **AI Assist** with **Ctrl .**. Keep **Automatic edits** off to inspect a summary, compare versions, and apply or dismiss the whole edit. A change to the underlying cut invalidates a stale proposal. An applied batch is one undo step.
+
+- **Quick edits** builds a rough cut, closes gaps or adds short audio fades locally. No model or credits are involved. Select a soundtrack with a detailed waveform to enable **Cut to music**.
+- **Ask AI** builds a compact prompt from the brief and up to 160 available visual sources. The table contains names and durations. Check filenames for private information. Copy and paste works in both versions. On desktop, installed and signed-in T3 Code or Codex clients can return a shot list directly. These requests use the selected account. The client may add its own context. T3 requires an explicit [provider and model](src-tauri/planners.json) and ReFilm never retries with another account.
+- **Generate video** uses a separate Google API account for [Gemini Omni](https://aistudio.google.com/docs/omni). Desktop reads `GEMINI_API_KEY` at launch. Sending a prompt can incur charges. A T3 subscription does not enable this API. You can also import a finished clip from any video generator.
+- **Connect apps** gives the local bridge status and copyable configuration for [Antigravity](https://antigravity.google/docs/mcp/), [Codex](https://developers.openai.com/codex/mcp/) or [Claude Code](https://code.claude.com/docs/en/mcp). Register the displayed command in the chosen app and keep ReFilm desktop open. See the [MCP workflow](../antigravity/SKILL.md).
+
+Only enable automatic edits for a trusted connected app. It can change the timeline, undo, redo, restore checkpoints and export a new file directly. Turning this on does not start a model request.
+
+## Development
+
+Run these checks from `nle/app` with dependencies installed. Use `REFILM_CHROME=chrome npm run test:e2e` for an installed Chrome or install Playwright Chromium.
+
+```sh
+npm run check
+npm test
+npm run test:e2e
+npm run build
+(cd src-tauri && cargo test --locked)
+(cd .. && cargo test --workspace --locked)
 ```
 
-## Architecture
-- `src/tokens.css` — 5-step dark + light-theme-ready CSS variables, 4px grid, typography, motion tokens.
-- `src/components/ui/` — Accessible Radix UI + Framer Motion primitives (`Button`, `IconButton`, `Tooltip`, `ScrubInput`, `Slider`, `Timecode`, `CollaboratorAvatar`, `Chip`, `ToastStack`, `ReviewBar`, `CommandPalette`).
-- `src/engine/commandBus.ts` — Typed Command Bus bridging Tauri Rust IPC (`dispatch_command`) and an in-memory OTIO-like reducer for instant browser preview/testing, with lock enforcement.
-- `src/engine/mockAgent.ts` — Streaming mock agent producing live plan checklists, collapsible MCP tool transcripts, and reviewable timeline proposals.
-- `src/mcp/mcpServerStub.ts` — MCP tool registry (`get_project`, `get_timeline`, `get_clip`, `get_transcript`, `search_media`, `add_clip`, `move_clip`, `trim_clip`, `split_clip`, `delete_clip`, `set_property`, `add_effect`, `add_marker`, `add_caption_track`, `create_proposal`, `apply_proposal`, `render_preview`, `export`, `get_frame`, `get_waveform`).
-
-## Connecting AI Agents (MCP)
-Open **MCP status** in the bottom status bar or click any agent avatar in the top bar to open **Connect Agent**.
-
-### Claude Code
-```json
-{
-  "mcpServers": {
-    "refilm-studio": {
-      "command": "refilm-mcp",
-      "args": ["--endpoint", "ws://127.0.0.1:4891/mcp"]
-    }
-  }
-}
-```
-
-### Codex
-```toml
-[mcp_servers.refilm_studio]
-command = "refilm-mcp"
-args = ["--endpoint", "ws://127.0.0.1:4891/mcp"]
-```
-
-### Antigravity
-```json
-{
-  "mcpServers": {
-    "refilm": {
-      "command": "refilm-mcp",
-      "args": ["--stdio", "--socket", "/tmp/refilm-studio.sock"]
-    }
-  }
-}
-```
-
-## Shortcut Map (Rebindable via `Cmd/Ctrl+P` -> Shortcuts)
-| Action | Shortcut | Action | Shortcut |
-|---|---|---|---|
-| Play / Pause | `Space` | Select Tool | `V` |
-| Shuttle Reverse / Stop / Forward | `J` / `K` / `L` | Razor Tool | `C` |
-| Step 1 Frame / 5 Frames | `Left`/`Right` (+`Shift`) | Ripple / Roll Tool | `B` / `N` |
-| Mark In / Mark Out | `I` / `O` | Slip / Slide Tool | `Y` / `U` |
-| Split Clip at Playhead | `Cmd/Ctrl+K` | Hand / Zoom / Text | `H` / `Z` / `T` |
-| Undo / Redo | `Cmd/Ctrl+Z` / `Shift+Z` | Fit Timeline | `\` |
-| Add Marker | `M` | Command Palette | `Cmd/Ctrl+P` |
-| Ripple Delete | `Shift+Delete` | Toggle Agent Dock | `Cmd/Ctrl+.` |
+The canvas timeline and the surrounding controls share [theme tokens](src/tokens.css) in both light and dark modes. Inter and JetBrains Mono ship locally. [Studio design guidance](../../DESIGN.md) covers spacing, typography, controls and track colors.

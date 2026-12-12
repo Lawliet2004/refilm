@@ -1,6 +1,6 @@
 use crate::model::{
-    AudioProps, BlendMode, ColorGrade, Easing, Effect, MediaAsset, ProjectSettings, TrackKind,
-    Transform,
+    AudioProps, BlendMode, ClipTransition, ColorGrade, CropProps, Easing, Effect, MediaAsset,
+    ProjectSettings, TextStyle, TrackEq, TrackKind, TranscriptSegment, Transform,
 };
 use crate::time::TimeUs;
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,8 @@ pub enum Command {
         source_in_us: Option<TimeUs>,
         duration_us: Option<TimeUs>,
         text: Option<String>,
+        text_style: Option<TextStyle>,
+        audio: Option<AudioProps>,
     },
     RemoveClip {
         clip_id: String,
@@ -182,6 +184,61 @@ pub enum Command {
         #[serde(default)]
         ripple: bool,
     },
+    RelinkMedia {
+        asset_id: String,
+        new_path: String,
+    },
+    UpdateClipCrop {
+        clip_id: String,
+        crop: CropProps,
+    },
+    SetClipTransition {
+        clip_id: String,
+        /// "in" or "out"
+        edge: String,
+        transition: Option<ClipTransition>,
+    },
+    UpdateClipText {
+        clip_id: String,
+        text: Option<String>,
+        style: Option<TextStyle>,
+    },
+    UpdateEffect {
+        clip_id: String,
+        effect_id: String,
+        enabled: Option<bool>,
+        params: Option<BTreeMap<String, serde_json::Value>>,
+    },
+    SlideClip {
+        clip_id: String,
+        delta_us: TimeUs,
+    },
+    LinkClips {
+        clip_a_id: String,
+        clip_b_id: String,
+    },
+    UnlinkClip {
+        clip_id: String,
+    },
+    LiftRange {
+        start_us: TimeUs,
+        end_us: TimeUs,
+        #[serde(default)]
+        track_ids: Vec<String>,
+    },
+    ExtractRange {
+        start_us: TimeUs,
+        end_us: TimeUs,
+        #[serde(default)]
+        track_ids: Vec<String>,
+    },
+    SetTrackEq {
+        track_id: String,
+        eq: TrackEq,
+    },
+    SetTranscript {
+        segments: Vec<TranscriptSegment>,
+    },
     Batch {
         label: String,
         commands: Vec<Command>,
@@ -274,6 +331,20 @@ impl Command {
                     format!("Overwrite clip ({asset_id})")
                 }
             }
+            Command::RelinkMedia { asset_id, .. } => format!("Relink media {asset_id}"),
+            Command::UpdateClipCrop { clip_id, .. } => format!("Update crop on {clip_id}"),
+            Command::SetClipTransition { clip_id, edge, .. } => {
+                format!("Set {edge} transition on {clip_id}")
+            }
+            Command::UpdateClipText { clip_id, .. } => format!("Update text on {clip_id}"),
+            Command::UpdateEffect { clip_id, .. } => format!("Update effect on {clip_id}"),
+            Command::SlideClip { clip_id, .. } => format!("Slide clip {clip_id}"),
+            Command::LinkClips { .. } => "Link clips".into(),
+            Command::UnlinkClip { clip_id } => format!("Unlink clip {clip_id}"),
+            Command::LiftRange { .. } => "Lift range".into(),
+            Command::ExtractRange { .. } => "Extract range".into(),
+            Command::SetTrackEq { track_id, .. } => format!("Update EQ on {track_id}"),
+            Command::SetTranscript { .. } => "Update transcript".into(),
             Command::Batch { label, .. } => label.clone(),
         }
     }

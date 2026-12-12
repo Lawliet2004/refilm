@@ -1,10 +1,11 @@
+use crate::toolchain::toolchain;
 use lru::LruCache;
 use refilm_core::{us_to_secs, TimeUs};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufReader, Read};
 use std::num::NonZeroUsize;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -92,7 +93,8 @@ impl DecodedFrame {
                         let u_val = uv_plane[uv_idx] as f32 - 128.0;
                         let v_val = uv_plane[uv_idx + 1] as f32 - 128.0;
                         let r = (y_val + 1.792741 * v_val).clamp(0.0, 255.0) as u8;
-                        let g = (y_val - 0.213249 * u_val - 0.532909 * v_val).clamp(0.0, 255.0) as u8;
+                        let g =
+                            (y_val - 0.213249 * u_val - 0.532909 * v_val).clamp(0.0, 255.0) as u8;
                         let b = (y_val + 2.112402 * u_val).clamp(0.0, 255.0) as u8;
                         let d = dst_row + px * 4;
                         out[d] = r;
@@ -113,14 +115,41 @@ impl DecodedFrame {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum HwAccelMode {
-    /// Fast multi-threaded CPU decode for NV12 pipe output (highest throughput on Linux/macOS/Windows).
+    /// Fast multi-threaded CPU decode for NV12 pipe output with automatic HW selection option.
     #[default]
     Auto,
     Software,
     Cuda,
     Vaapi,
+    Vulkan,
     VideoToolbox,
     D3d11va,
+}
+
+impl HwAccelMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            HwAccelMode::Auto => "auto",
+            HwAccelMode::Software => "software",
+            HwAccelMode::Cuda => "cuda",
+            HwAccelMode::Vaapi => "vaapi",
+            HwAccelMode::Vulkan => "vulkan",
+            HwAccelMode::VideoToolbox => "videotoolbox",
+            HwAccelMode::D3d11va => "d3d11va",
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Self {
+        match s.to_ascii_lowercase().as_str() {
+            "software" | "cpu" => HwAccelMode::Software,
+            "cuda" | "nvdec" => HwAccelMode::Cuda,
+            "vaapi" => HwAccelMode::Vaapi,
+            "vulkan" => HwAccelMode::Vulkan,
+            "videotoolbox" => HwAccelMode::VideoToolbox,
+            "d3d11va" => HwAccelMode::D3d11va,
+            _ => HwAccelMode::Auto,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -180,7 +209,8 @@ impl StreamWorker {
         hwaccel: HwAccelMode,
     ) -> anyhow::Result<Self> {
         let start_secs = (start_frame_idx.max(0) as f64) / fps.max(1.0);
-        let mut cmd = Command::new("ffmpeg");
+        let tc = toolchain();
+        let mut cmd = tc.ffmpeg_command();
         cmd.args([
             "-v",
             "error",
@@ -196,7 +226,10 @@ impl StreamWorker {
                 cmd.args(["-hwaccel", "cuda"]);
             }
             HwAccelMode::Vaapi => {
-                cmd.args(["-hwaccel", "vaapi"]);
+                cmd.args(["-hwaccel", "vaapi", "-vaapi_device", "/dev/dri/renderD128"]);
+            }
+            HwAccelMode::Vulkan => {
+                cmd.args(["-hwaccel", "vulkan"]);
             }
             HwAccelMode::VideoToolbox => {
                 cmd.args(["-hwaccel", "videotoolbox"]);
@@ -214,21 +247,11 @@ impl StreamWorker {
         cmd.args(["-i", path]);
 
         if needs_scale {
-            cmd.args([
-                "-vf",
-                &format!("scale={dec_w}:{dec_h}:flags=fast_bilinear"),
-            ]);
+            cmd.args(["-vf", &format!("scale={dec_w}:{dec_h}:flags=fast_bilinear")]);
         }
 
-        cmd.args([
-            "-vsync",
-            "0",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "nv12",
-            "pipe:1",
-        ]);
+        cmd.args(tc.passthrough_fps_args());
+        cmd.args(["-f", "rawvideo", "-pix_fmt", "nv12", "pipe:1"]);
 
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -435,12 +458,7 @@ fn align_even(v: u32) -> u32 {
 }
 
 /// Compute decode dimensions that fit inside (max_w, max_h) while keeping aspect ratio and even parity.
-pub fn compute_decode_dims(
-    src_w: u32,
-    src_h: u32,
-    max_w: u32,
-    max_h: u32,
-) -> (u32, u32, bool) {
+pub fn compute_decode_dims(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -> (u32, u32, bool) {
     if src_w == 0 || src_h == 0 {
         return (align_even(max_w), align_even(max_h), true);
     }
@@ -485,6 +503,14 @@ impl FrameDecoder {
         if let Ok(mut g) = self.hwaccel.lock() {
             *g = mode;
         }
+        // Reset workers so the new hardware decode mode takes effect immediately.
+        if let Ok(mut w) = self.workers.lock() {
+            w.clear();
+        }
+    }
+
+    pub fn hwaccel_mode(&self) -> HwAccelMode {
+        self.hwaccel.lock().map(|g| *g).unwrap_or(HwAccelMode::Auto)
     }
 
     pub fn metrics(&self) -> DecoderMetricsSnapshot {
@@ -579,11 +605,7 @@ impl FrameDecoder {
             fps_milli: (safe_fps * 1000.0).round() as u32,
         };
 
-        let hwaccel = self
-            .hwaccel
-            .lock()
-            .map(|g| *g)
-            .unwrap_or(HwAccelMode::Auto);
+        let hwaccel = self.hwaccel.lock().map(|g| *g).unwrap_or(HwAccelMode::Auto);
 
         // Grab or create the persistent worker for this clip stream.
         let worker_arc = {
@@ -650,6 +672,41 @@ impl FrameDecoder {
             result_frame = Some(frame);
         }
 
+        // If hardware decode immediately hit EOF on an unsupported codec/pixel format,
+        // transparently retry with software decode so we never display a black frame.
+        if result_frame.is_none() && !matches!(hwaccel, HwAccelMode::Auto | HwAccelMode::Software) {
+            worker.shutdown();
+            if let Ok(sw) = StreamWorker::spawn(
+                path,
+                frame_idx,
+                safe_fps,
+                dec_w,
+                dec_h,
+                needs_scale,
+                HwAccelMode::Software,
+            ) {
+                *worker = sw;
+                while let Some((idx, frame)) = worker.pop_next() {
+                    if let Ok(mut cache) = self.cache.lock() {
+                        cache.put(
+                            FrameKey {
+                                path: path.to_string(),
+                                frame_idx: idx,
+                                width: dec_w,
+                                height: dec_h,
+                            },
+                            Arc::clone(&frame),
+                        );
+                    }
+                    if idx >= frame_idx {
+                        result_frame = Some(frame);
+                        break;
+                    }
+                    result_frame = Some(frame);
+                }
+            }
+        }
+
         let elapsed = t0.elapsed().as_micros() as u64;
         self.total_decode_us.fetch_add(elapsed, Ordering::Relaxed);
         self.decode_calls.fetch_add(1, Ordering::Relaxed);
@@ -689,7 +746,8 @@ impl FrameDecoder {
         let scale_filter = format!(
             "scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black@0"
         );
-        let output = Command::new("ffmpeg")
+        let output = toolchain()
+            .ffmpeg_command()
             .args([
                 "-v",
                 "error",

@@ -1,422 +1,579 @@
-import React, { useEffect, useRef, useState } from "react";
+import { NextCut, NextFrame, PreviousCut, PreviousFrame, SafeArea, ScreenRatio } from "../ui/StudioIcons";
 import { invoke } from "@tauri-apps/api/core";
 import {
-  Bookmark,
-  ChevronFirst,
-  ChevronLast,
-  Frame,
-  Layers,
-  Move,
+  ChevronDown,
+  FileWarning,
+  Maximize,
+  Minimize,
+  Monitor,
+  MoreHorizontal,
   Pause,
   Play,
+  Plus,
   Repeat,
-  StepBack,
-  StepForward,
+  Scaling,
+  Volume1,
+  Volume2,
+  VolumeX,
+  X,
 } from "lucide-react";
-import { findSelectedClip, useStudioStore } from "../../store/useStudioStore";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { BrowserPlayer } from "../../engine/browserPlayer";
 import { isTauriRuntime } from "../../engine/commandBus";
-import { formatSmpteTimecode } from "../../types";
+import { clamp, createDefaultClip, duration, emptyProject, endOf, SECOND } from "../../engine/demoProject";
+import { property } from "../../engine/frame";
+import { propertyEdit } from "../../engine/properties";
+import { monitorChanged, monitorClosed } from "../../engine/scopes";
+import {
+  findSelectedClip,
+  patch,
+  studio,
+  toolProject,
+  useStudioStore as useStudio,
+} from "../../store/useStudioStore";
+import {
+  parseSmpteTimecode,
+  formatSmpteTimecode as timecode,
+  type MediaAsset,
+  type Project,
+} from "../../types";
 import { WebGLMonitorCanvas } from "../WebGLMonitorCanvas";
 import { IconButton } from "../ui/Button";
-import { Timecode } from "../ui/Timecode";
+import { Menu, Range } from "../ui/Controls";
+import { Wave } from "../ui/Media";
 
-export const ProgramMonitorPanel: React.FC = () => {
-  const project = useStudioStore((s) => s.project);
-  const playheadUs = useStudioStore((s) => s.playheadUs);
-  const playing = useStudioStore((s) => s.playing);
-  const rate = useStudioStore((s) => s.rate);
-  const qualityDivisor = useStudioStore((s) => s.qualityDivisor);
-  const loopEnabled = useStudioStore((s) => s.loopEnabled);
-  const fps = useStudioStore((s) => s.fps);
-  const droppedFrames = useStudioStore((s) => s.droppedFrames);
-  const renderMs = useStudioStore((s) => s.renderMs);
-  const frameSeq = useStudioStore((s) => s.frameSeq);
-  const proposals = useStudioStore((s) => s.proposals);
-  const compareMode = useStudioStore((s) => s.compareMode);
+const desktop = isTauriRuntime();
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+export function aspect(p: Project) {
+  const { width: w, height: h } = p.settings,
+    d = gcd(w, h);
+  return w / d + ":" + h / d;
+}
+function sourceProject(asset: MediaAsset) {
+  const p = emptyProject();
+  p.assets = [asset];
+  p.tracks[0].clips = [
+    createDefaultClip({
+      asset_id: asset.id,
+      id: "source-" + asset.id,
+      name: asset.name,
+      duration_us: asset.duration_us,
+    }),
+  ];
+  return p;
+}
 
-  const togglePlay = useStudioStore((s) => s.togglePlay);
-  const seek = useStudioStore((s) => s.seek);
-  const stepFrames = useStudioStore((s) => s.stepFrames);
-  const setQuality = useStudioStore((s) => s.setQuality);
-  const setLoop = useStudioStore((s) => s.setLoop);
-  const dispatch = useStudioStore((s) => s.dispatch);
-
-  const [frameBuf, setFrameBuf] = useState<ArrayBuffer | null>(null);
-  const [zoomMode, setZoomMode] = useState<"fit" | "50" | "100" | "200">("fit");
-  const [safeMargins, setSafeMargins] = useState(false);
-  const [transformOverlay, setTransformOverlay] = useState(true);
-  const inflightRef = useRef(false);
-  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
-
-  const isTauri = isTauriRuntime();
-
-  // Live Rust WebGL raw frame pull in Tauri mode
-  useEffect(() => {
-    if (!isTauri || !project) return;
-    let alive = true;
-    const pull = async () => {
-      if (inflightRef.current) return;
-      inflightRef.current = true;
-      try {
-        const bytes = await invoke<ArrayBuffer>("get_latest_viewport_raw");
-        if (alive && bytes && bytes.byteLength >= 24) setFrameBuf(bytes);
-      } catch {
-        // ignore transient fetch errors
-      } finally {
-        inflightRef.current = false;
+function BrowserFrame({ source }: { source?: MediaAsset }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [cover, showCover] = useState(() => {
+    const s = studio();
+    return !source && s.project?.id === "alpine-escape" && !s.project.revision && s.playheadUs === 10916667;
+  });
+  useLayoutEffect(() => {
+    if (!canvas.current) return;
+    const player = new BrowserPlayer(
+      canvas.current,
+      (levels) => patch({ levels }),
+      () => showCover(false),
+    );
+    const sourceP = source ? sourceProject(source) : null;
+    let prev = "";
+    let lastLive = studio().liveClip;
+    function paint(state: ReturnType<typeof studio>) {
+      const p = sourceP ?? toolProject(state);
+      if (!p || !canvas.current) return;
+      const w = source?.width || p.settings.width,
+        h = source?.height || p.settings.height;
+      const scale = Math.min(1, 1920 / w, 1080 / h, 1 / state.qualityDivisor);
+      const width = Math.round(w * scale),
+        height = Math.round(h * scale);
+      if (canvas.current.width !== width || canvas.current.height !== height) {
+        canvas.current.width = width;
+        canvas.current.height = height;
       }
-    };
-    pull();
+      const time = source ? state.sourceTimeUs : state.playheadUs;
+      const rate = source ? (state.sourcePlaying ? 1 : 0) : state.playing ? state.rate : 0;
+      const key = [
+        p.id,
+        p.revision,
+        time,
+        rate,
+        state.masterGain,
+        width,
+        height,
+        state.compare,
+        state.inspectingPreview,
+      ].join("/");
+      if (key === prev && lastLive === state.liveClip) return;
+      lastLive = state.liveClip;
+      prev = key;
+      const project = lastLive
+        ? {
+            ...p,
+            tracks: p.tracks.map((t) => ({
+              ...t,
+              clips: t.clips.map((c) => (c.id === lastLive?.id ? lastLive : c)),
+            })),
+          }
+        : p;
+      player.render(project, time, rate, state.masterGain);
+    }
+    paint(studio());
+    const stop = useStudio.subscribe(paint);
     return () => {
-      alive = false;
+      stop();
+      player.dispose();
     };
-  }, [isTauri, frameSeq, project?.revision]);
-
-  const seqFps = project?.settings.fps ?? 30;
-  const selectedClip = findSelectedClip(project);
-
-  // Active top video clip & caption clip at playhead
-  const activeVideoClip = project?.tracks
-    .filter((t) => t.kind === "video" && t.visible)
-    .flatMap((t) => t.clips)
-    .find((c) => c.enabled && playheadUs >= c.timeline_start_us && playheadUs < c.timeline_start_us + c.duration_us);
-
-  const activeCaptionClip = project?.tracks
-    .filter((t) => t.kind === "subtitle" && t.visible)
-    .flatMap((t) => t.clips)
-    .find((c) => c.enabled && playheadUs >= c.timeline_start_us && playheadUs < c.timeline_start_us + c.duration_us);
-
-  const pendingProposalCaption =
-    compareMode === "after"
-      ? proposals
-          .flatMap((p) => p.hunks)
-          .find(
-            (h) =>
-              h.status === "pending" &&
-              h.kind === "add_caption" &&
-              playheadUs >= h.start_us &&
-              playheadUs < h.start_us + h.duration_us
-          )
-      : undefined;
-
-  // Browser-mode high-craft canvas preview compositor
-  useEffect(() => {
-    if (isTauri || !previewCanvasRef.current || !project) return;
-    const canvas = previewCanvasRef.current;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-
-    // Matte backdrop
-    ctx.fillStyle = "#0B0C0E";
-    ctx.fillRect(0, 0, w, h);
-
-    if (activeVideoClip) {
-      const { transform, color } = activeVideoClip;
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, Math.min(1, transform.opacity));
-      ctx.translate(w / 2 + transform.x * 0.4, h / 2 + transform.y * 0.4);
-      ctx.rotate((transform.rotation_deg * Math.PI) / 180);
-      ctx.scale(transform.scale_x, transform.scale_y);
-
-      const tSec = playheadUs / 1_000_000;
-      const exp = Math.max(-0.5, Math.min(0.5, color.exposure * 0.15));
-      const baseL = Math.round(24 + exp * 40);
-      const warm = Math.round(color.temperature * 20);
-
-      // Neutral studio frame representation with subtle motion parallax
-      const grad = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
-      grad.addColorStop(0, `rgb(${Math.max(10, baseL + 8 + warm)}, ${Math.max(12, baseL + 14)}, ${Math.max(18, baseL + 28 - warm)})`);
-      grad.addColorStop(0.55, `rgb(${Math.max(12, baseL + 18 + warm)}, ${Math.max(16, baseL + 24)}, ${Math.max(22, baseL + 34 - warm)})`);
-      grad.addColorStop(1, `rgb(${Math.max(8, baseL + 4)}, ${Math.max(10, baseL + 8)}, ${Math.max(14, baseL + 14)})`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(-w / 2, -h / 2, w, h);
-
-      // Subtle animated geometric studio reference grid & framing element
-      const panX = Math.sin(tSec * 0.7) * 28;
-      ctx.strokeStyle = "rgba(230, 232, 235, 0.08)";
-      ctx.lineWidth = 1;
-      for (let gx = -w / 2; gx < w / 2; gx += 64) {
-        ctx.beginPath();
-        ctx.moveTo(gx + panX, -h / 2);
-        ctx.lineTo(gx + panX, h / 2);
-        ctx.stroke();
-      }
-      ctx.fillStyle = "rgba(230, 232, 235, 0.06)";
-      ctx.beginPath();
-      ctx.roundRect(-220 + panX * 0.5, -110, 440, 220, 8);
-      ctx.fill();
-
-      // Clip slate readout in frame corner
-      ctx.fillStyle = "rgba(230, 232, 235, 0.85)";
-      ctx.font = '600 18px "Inter", sans-serif';
-      ctx.textAlign = "center";
-      ctx.fillText(activeVideoClip.name, panX * 0.25, -8);
-      ctx.fillStyle = "rgba(154, 160, 169, 0.85)";
-      ctx.font = '500 12px "JetBrains Mono", monospace';
-      ctx.fillText(
-        `${project.settings.width}×${project.settings.height} · ${formatSmpteTimecode(playheadUs, seqFps)} · ${activeVideoClip.speed.toFixed(1)}x`,
-        panX * 0.25,
-        18
-      );
-
-      // Vignette
-      if (color.vignette > 0.01) {
-        const vg = ctx.createRadialGradient(0, 0, w * 0.22, 0, 0, w * 0.62);
-        vg.addColorStop(0, "rgba(0,0,0,0)");
-        vg.addColorStop(1, `rgba(0,0,0,${Math.min(0.85, color.vignette * 0.85)})`);
-        ctx.fillStyle = vg;
-        ctx.fillRect(-w / 2, -h / 2, w, h);
-      }
-
-      ctx.restore();
-    } else {
-      ctx.fillStyle = "#6B717B";
-      ctx.font = '500 13px "Inter", sans-serif';
-      ctx.textAlign = "center";
-      ctx.fillText("No active clip at playhead", w / 2, h / 2);
-    }
-
-    // Active Title / Caption or Proposed Amber Caption
-    const captionText = pendingProposalCaption?.text ?? activeCaptionClip?.text;
-    if (captionText) {
-      const isProposed = Boolean(pendingProposalCaption);
-      ctx.save();
-      ctx.font = '600 16px "Inter", sans-serif';
-      const tw = ctx.measureText(captionText).width;
-      const bw = tw + 28;
-      const bh = 34;
-      const bx = (w - bw) / 2;
-      const by = h - 58;
-      ctx.fillStyle = isProposed ? "rgba(229, 160, 75, 0.22)" : "rgba(14, 15, 17, 0.78)";
-      ctx.strokeStyle = isProposed ? "#E5A04B" : "rgba(255, 255, 255, 0.14)";
-      if (isProposed) ctx.setLineDash([4, 3]);
-      ctx.beginPath();
-      ctx.roundRect(bx, by, bw, bh, 6);
-      ctx.fill();
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = isProposed ? "#F5C27A" : "#E6E8EB";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(captionText, w / 2, by + bh / 2);
-      ctx.restore();
-    }
-
-    // Safe-Area Action/Title Guides
-    if (safeMargins) {
-      ctx.save();
-      ctx.strokeStyle = "rgba(230, 232, 235, 0.28)";
-      ctx.setLineDash([4, 4]);
-      ctx.strokeRect(w * 0.05, h * 0.05, w * 0.9, h * 0.9);
-      ctx.strokeRect(w * 0.1, h * 0.1, w * 0.8, h * 0.8);
-      ctx.beginPath();
-      ctx.moveTo(w / 2 - 12, h / 2);
-      ctx.lineTo(w / 2 + 12, h / 2);
-      ctx.moveTo(w / 2, h / 2 - 12);
-      ctx.lineTo(w / 2, h / 2 + 12);
-      ctx.stroke();
-      ctx.restore();
-    }
-  }, [isTauri, project, playheadUs, activeVideoClip, activeCaptionClip, pendingProposalCaption, safeMargins, seqFps]);
-
-  const totalDurUs =
-    project?.tracks.reduce(
-      (max, t) => Math.max(max, t.clips.reduce((m, c) => Math.max(m, c.timeline_start_us + c.duration_us), 0)),
-      0
-    ) ?? 0;
-
-  const dfColor = droppedFrames > 5 ? "var(--status-error)" : droppedFrames > 0 ? "var(--status-warn)" : "var(--status-success)";
-
+  }, [source?.id, source?.path]);
   return (
-    <div className="rf-panel rf-monitor-panel">
-      {/* Monitor Viewport */}
-      <div className="rf-monitor-stage">
-        {isTauri ? (
-          <WebGLMonitorCanvas
-            frameBuffer={frameBuf}
-            zoomMode={zoomMode}
-            showSafeMargins={safeMargins}
-            emptyLabel="Program Monitor — Add clips to Timeline"
-          />
+    <>
+      <canvas aria-label="Video frame" className="browser-frame" ref={canvas} />
+      {cover && <img className="preview-cover" alt="" src="/reel/cover.webp" />}
+    </>
+  );
+}
+
+function NativeFrame({ source }: { source?: MediaAsset }) {
+  const [frame, setFrame] = useState<ArrayBuffer | null>(null);
+  useEffect(() => {
+    let disposed = false,
+      fetching = false,
+      again = false;
+    let latest: ArrayBuffer | undefined;
+    async function update() {
+      if (fetching) {
+        again = true;
+        return;
+      }
+      fetching = true;
+      try {
+        const s = studio();
+        const p = s.project!;
+        const w = source?.width || p.settings.width,
+          h = source?.height || p.settings.height;
+        const scale = Math.min(1, 1280 / w, 720 / h);
+        const size = {
+          width: Math.max(2, Math.round((w * scale) / 2) * 2),
+          height: Math.max(2, Math.round((h * scale) / 2) * 2),
+        };
+        const data =
+          !source && s.liveClip && !s.playing
+            ? await invoke<ArrayBuffer>("render_adjustment", {
+                clip: s.liveClip,
+                timeUs: s.playheadUs,
+                ...size,
+              })
+            : await invoke<ArrayBuffer>("get_latest_viewport_raw");
+        if (!disposed) {
+          latest = data;
+          monitorChanged(data);
+          setFrame(data);
+        }
+      } catch (e) {
+        if (!disposed) studio().error("Preview failed", e);
+      } finally {
+        fetching = false;
+        if (again && !disposed) {
+          again = false;
+          void update();
+        }
+      }
+    }
+    void update();
+    const stop = useStudio.subscribe((s, old) => {
+      if (
+        s.frameSeq !== old.frameSeq ||
+        s.liveClip !== old.liveClip ||
+        s.inspectingPreview !== old.inspectingPreview ||
+        s.compare !== old.compare
+      )
+        void update();
+    });
+    return () => {
+      disposed = true;
+      stop();
+      if (latest) monitorClosed(latest);
+    };
+  }, [source?.id]);
+  return <WebGLMonitorCanvas zoomMode="fit" frameBuffer={frame} />;
+}
+
+function Transport({
+  source,
+  full,
+  toggleFull,
+}: {
+  source?: MediaAsset;
+  full: boolean;
+  toggleFull: () => void;
+}) {
+  const p = useStudio(toolProject)!;
+  const playing = useStudio((s) => (source ? s.sourcePlaying : s.playing));
+  const us = useStudio((s) => (source ? s.sourceTimeUs : s.playheadUs));
+  const gain = useStudio((s) => s.masterGain);
+  const [edit, draft] = useState<string | null>(null);
+  const last = useRef(1);
+  const projectDuration = useMemo(() => duration(p), [p]);
+  const fps = source?.fps || p.settings.fps,
+    total = source?.duration_us ?? projectDuration;
+  const seek = (n: number) => (source ? studio().sourceControl(n, false) : studio().seek(n));
+  const step = (n: number) => (source ? seek(us + (n * SECOND) / fps) : studio().stepFrames(n));
+  const edges = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          0,
+          ...p.tracks
+            .filter((t) => t.kind === "video")
+            .flatMap((t) => t.clips.map((c) => c.timeline_start_us)),
+          total,
+        ]),
+      ).sort((a, b) => a - b),
+    [p, total],
+  );
+  function toggle() {
+    if (source) {
+      studio().sourceControl(us >= total ? 0 : us, !playing);
+    } else void studio().togglePlay();
+  }
+  return (
+    <div className="transport">
+      <div className="counter">
+        {edit === null ? (
+          <button className="play-time" aria-label="Go to time" onClick={() => draft(timecode(us, fps))}>
+            {timecode(us, fps)}
+          </button>
         ) : (
-          <div className={`rf-monitor-canvas-box zoom-${zoomMode}`}>
-            <canvas ref={previewCanvasRef} width={960} height={540} className="rf-monitor-canvas" />
-
-            {/* On-Canvas Direct Transform Handle Overlay */}
-            {transformOverlay && selectedClip && activeVideoClip?.id === selectedClip.id && (
-              <div
-                className="rf-transform-box"
-                style={{
-                  transform: `translate(${selectedClip.transform.x * 0.25}px, ${selectedClip.transform.y * 0.25}px) scale(${selectedClip.transform.scale_x}) rotate(${selectedClip.transform.rotation_deg}deg)`,
-                }}
-                title="Drag to reposition clip directly on canvas"
-                onPointerDown={(e) => {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  dragRef.current = {
-                    startX: e.clientX,
-                    startY: e.clientY,
-                    origX: selectedClip.transform.x,
-                    origY: selectedClip.transform.y,
-                  };
-                }}
-                onPointerMove={(e) => {
-                  if (!dragRef.current) return;
-                  const dx = (e.clientX - dragRef.current.startX) * 2;
-                  const dy = (e.clientY - dragRef.current.startY) * 2;
-                  dispatch(
-                    {
-                      type: "update_transform",
-                      clip_id: selectedClip.id,
-                      transform: { x: Math.round(dragRef.current.origX + dx), y: Math.round(dragRef.current.origY + dy) },
-                    },
-                    { silent: true }
-                  );
-                }}
-                onPointerUp={() => {
-                  dragRef.current = null;
-                }}
-              >
-                <span className="rf-tf-handle tl" />
-                <span className="rf-tf-handle tr" />
-                <span className="rf-tf-handle bl" />
-                <span className="rf-tf-handle br" />
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Proposal A/B Compare Pill */}
-        {proposals.length > 0 && (
-          <div className="rf-monitor-compare-badge">
-            {compareMode === "after" ? "B · Proposed Cut" : "A · Original Cut"}
-          </div>
-        )}
-      </div>
-
-      {/* Scrub Bar */}
-      <div className="rf-monitor-scrubber">
-        <input
-          type="range"
-          className="rf-range"
-          min={0}
-          max={Math.max(totalDurUs, 1_000_000)}
-          step={Math.round(1_000_000 / Math.max(1, seqFps))}
-          value={Math.min(playheadUs, Math.max(totalDurUs, 1_000_000))}
-          aria-label="Program Monitor Scrubber"
-          onChange={(e) => seek(Number(e.target.value))}
-        />
-      </div>
-
-      {/* Transport & Controls Footer */}
-      <div className="rf-monitor-footer">
-        <div className="rf-toolbar-group">
-          <Timecode timeUs={playheadUs} fps={seqFps} onCommit={(us) => seek(us)} />
-          <span
-            className="rf-df-dot"
-            style={{ background: dfColor }}
-            title={`Dropped: ${droppedFrames} · Render: ${renderMs.toFixed(1)}ms · ${fps.toFixed(0)}fps`}
+          <input
+            autoFocus
+            aria-label="Timecode"
+            onFocus={(e) => e.target.select()}
+            value={edit}
+            onChange={(e) => draft(e.target.value)}
+            onBlur={() => draft(null)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") draft(null);
+              if (e.key === "Enter") {
+                const time = parseSmpteTimecode(edit, fps);
+                if (time != null) seek(clamp(time, 0, total));
+                draft(null);
+              }
+            }}
           />
-          {playing && (
-            <span className="rf-rate-pill">{rate.toFixed(1)}x</span>
-          )}
-        </div>
-
-        <div className="rf-toolbar-group">
-          <IconButton label="Mark In" shortcut="I" size="xs" onClick={() => dispatch({ type: "set_in_out", in_point_us: playheadUs })}>
-            <span className="rf-mono-glyph">[</span>
-          </IconButton>
-          <IconButton label="Mark Out" shortcut="O" size="xs" onClick={() => dispatch({ type: "set_in_out", out_point_us: playheadUs })}>
-            <span className="rf-mono-glyph">]</span>
-          </IconButton>
-          <span className="rf-v-sep" />
-          <IconButton label="Jump to Start" shortcut="Home" size="xs" onClick={() => seek(0)}>
-            <ChevronFirst size={15} strokeWidth={1.5} />
-          </IconButton>
-          <IconButton label="Step Back 1 Frame" shortcut="Left" size="xs" onClick={() => stepFrames(-1)}>
-            <StepBack size={14} strokeWidth={1.5} />
-          </IconButton>
-          <IconButton
-            label={playing ? "Pause" : "Play"}
-            shortcut="Space"
-            size="sm"
-            variant="accent"
-            active={playing}
-            onClick={() => togglePlay()}
-          >
-            {playing ? <Pause size={14} strokeWidth={1.75} /> : <Play size={14} strokeWidth={1.75} />}
-          </IconButton>
-          <IconButton label="Step Forward 1 Frame" shortcut="Right" size="xs" onClick={() => stepFrames(1)}>
-            <StepForward size={14} strokeWidth={1.5} />
-          </IconButton>
-          <IconButton label="Jump to End" shortcut="End" size="xs" onClick={() => seek(totalDurUs)}>
-            <ChevronLast size={15} strokeWidth={1.5} />
-          </IconButton>
-          <span className="rf-v-sep" />
-          <IconButton label="Loop Playback" size="xs" active={loopEnabled} onClick={() => setLoop(!loopEnabled)}>
-            <Repeat size={13} strokeWidth={1.5} />
-          </IconButton>
-          <IconButton
-            label="Add Marker"
-            shortcut="M"
-            size="xs"
-            onClick={() => dispatch({ type: "add_marker", time_us: playheadUs, label: "Marker" })}
-          >
-            <Bookmark size={13} strokeWidth={1.5} />
-          </IconButton>
-        </div>
-
-        <div className="rf-toolbar-group">
-          <IconButton
-            label="On-Canvas Transform Handles"
-            size="xs"
-            active={transformOverlay}
-            onClick={() => setTransformOverlay(!transformOverlay)}
-          >
-            <Move size={13} strokeWidth={1.5} />
-          </IconButton>
-          <IconButton
-            label="Safe-Area Guides"
-            size="xs"
-            active={safeMargins}
-            onClick={() => setSafeMargins(!safeMargins)}
-          >
-            <Frame size={13} strokeWidth={1.5} />
-          </IconButton>
-          <IconButton
-            label="Toggle Proxies"
-            size="xs"
-            active={Boolean(project?.use_proxies)}
-            onClick={() => dispatch({ type: "set_use_proxies", enabled: !project?.use_proxies })}
-          >
-            <Layers size={13} strokeWidth={1.5} />
-          </IconButton>
-          <select
-            className="rf-select compact"
-            aria-label="Monitor Zoom"
-            value={zoomMode}
-            onChange={(e) => setZoomMode(e.target.value as "fit" | "50" | "100" | "200")}
-          >
-            <option value="fit">Fit</option>
-            <option value="50">50%</option>
-            <option value="100">100%</option>
-            <option value="200">200%</option>
-          </select>
-          <select
-            className="rf-select compact"
-            aria-label="Playback Resolution"
-            value={qualityDivisor}
-            onChange={(e) => setQuality(Number(e.target.value))}
-          >
-            <option value={1}>Full</option>
-            <option value={2}>1/2</option>
-            <option value={4}>1/4</option>
-          </select>
-        </div>
+        )}
+        <span>/</span>
+        <span>{timecode(total, fps)}</span>
+      </div>
+      <div className="playback">
+        <IconButton
+          label="Previous cut"
+          className="cut-jump"
+          onClick={() => seek(source ? 0 : (edges.filter((t) => t < us - 1000).pop() ?? 0))}
+        >
+          <PreviousCut size={15} />
+        </IconButton>
+        <IconButton label="Previous frame" shortcut="←" onClick={() => step(-1)}>
+          <PreviousFrame size={17} />
+        </IconButton>
+        <IconButton
+          label={playing ? "Pause" : "Play"}
+          shortcut="Space"
+          disabled={!total}
+          className="play-btn"
+          onClick={toggle}
+        >
+          {playing ? <Pause size={21} fill="currentColor" /> : <Play size={21} fill="currentColor" />}
+        </IconButton>
+        <IconButton label="Next frame" shortcut="→" onClick={() => step(1)}>
+          <NextFrame size={17} />
+        </IconButton>
+        <IconButton
+          label="Next cut"
+          className="cut-jump"
+          onClick={() => seek(source ? total : (edges.find((t) => t > us + 1000) ?? total))}
+        >
+          <NextCut size={15} />
+        </IconButton>
+      </div>
+      <div className="screen-controls">
+        <IconButton
+          label={gain ? "Mute preview" : "Unmute preview"}
+          onClick={() => {
+            if (gain) last.current = gain;
+            studio().setMasterGain(gain ? 0 : last.current);
+          }}
+        >
+          {gain === 0 ? <VolumeX size={17} /> : gain < 0.45 ? <Volume1 size={17} /> : <Volume2 size={17} />}
+        </IconButton>
+        <Range label="Preview volume" value={gain} max={1} step={0.01} onChange={studio().setMasterGain} />
+        <IconButton label={full ? "Exit fullscreen" : "Fullscreen"} shortcut="F" onClick={toggleFull}>
+          {full ? <Minimize size={16} /> : <Maximize size={16} />}
+        </IconButton>
       </div>
     </div>
   );
-};
+}
+function SourceBar({ source: a }: { source: MediaAsset }) {
+  const start = useStudio((s) => s.sourceInUs ?? 0),
+    end = useStudio((s) => s.sourceOutUs ?? a.duration_us),
+    cursor = useStudio((s) => s.sourceTimeUs);
+  const preview = useStudio((s) => s.inspectingPreview);
+  const playing = useStudio((s) => s.sourcePlaying);
+  useEffect(() => {
+    if (desktop || !playing) return;
+    let prev = performance.now(),
+      frame = 0;
+    const tick = (now: number) => {
+      const s = studio();
+      if (s.sourcePlaying) {
+        const t = s.sourceTimeUs + Math.round((now - prev) * 1000);
+        patch({ sourceTimeUs: Math.min(t, a.duration_us), sourcePlaying: t < a.duration_us });
+      }
+      prev = now;
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [a, playing]);
+  return (
+    <div className="source-bar">
+      <button title="Mark in (I)" onClick={() => patch({ sourceInUs: cursor < end ? cursor : null })}>
+        In
+      </button>
+      <button title="Mark out (O)" onClick={() => patch({ sourceOutUs: cursor > start ? cursor : null })}>
+        Out
+      </button>
+      <Range
+        label="Source position"
+        max={a.duration_us}
+        value={cursor}
+        onChange={(time) => studio().sourceControl(time, false)}
+      />
+      <button className="secondary" onClick={() => patch({ sourceInUs: null, sourceOutUs: null })}>
+        Reset
+      </button>
+      {!preview && (
+        <button
+          className="primary"
+          onClick={() => studio().insert(a, { at: studio().playheadUs, start, length: end - start })}
+        >
+          <Plus size={14} />
+          Insert {((end - start) / SECOND).toFixed(1)}s
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function ProgramMonitorPanel() {
+  const p = useStudio(toolProject)!;
+  const source = useStudio((s) => toolProject(s)?.assets.find((a) => a.id === s.sourceAssetId));
+  const [zoom, scale] = useState("Fit");
+  const [guides, showGuides] = useState(false);
+  const [full, setFull] = useState(false);
+  const host = useRef<HTMLElement>(null);
+  const quality = useStudio((s) => s.qualityDivisor);
+  const loop = useStudio((s) => s.loopEnabled);
+  const instant = useStudio((s) => s.inspectingPreview);
+  const aspectRatio = (source?.width || p.settings.width) / (source?.height || p.settings.height);
+  const missing = useStudio((s) =>
+    s.project?.assets.some(
+      (a) =>
+        a.offline &&
+        s.project?.tracks.some((t) =>
+          t.clips.some(
+            (c) => c.asset_id === a.id && c.timeline_start_us <= s.playheadUs && endOf(c) > s.playheadUs,
+          ),
+        ),
+    ),
+  );
+  async function toggleFull() {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else if (full) setFull(false);
+    else {
+      try {
+        await host.current?.requestFullscreen();
+      } catch {
+        setFull(true);
+      }
+    }
+  }
+  useEffect(() => {
+    function update() {
+      setFull(document.fullscreenElement === host.current);
+    }
+    function toggle() {
+      void toggleFull();
+    }
+    document.addEventListener("fullscreenchange", update);
+    window.addEventListener("refilm-fullscreen", toggle);
+    return () => {
+      document.removeEventListener("fullscreenchange", update);
+      window.removeEventListener("refilm-fullscreen", toggle);
+    };
+  }, [full]);
+  function move(e: PointerEvent<HTMLDivElement>) {
+    const clip = findSelectedClip(p);
+    if (
+      !clip ||
+      source ||
+      instant ||
+      !p.tracks.some((t) => t.clips.includes(clip) && !t.locked && t.kind !== "audio")
+    )
+      return;
+    const current = studio().playheadUs;
+    if (clip.timeline_start_us > current || endOf(clip) <= current) return;
+    const el = e.currentTarget,
+      box = el.getBoundingClientRect();
+    const start = { x: e.clientX, y: e.clientY };
+    const local = current - clip.timeline_start_us;
+    const posX = property(clip, "transform.x", local, clip.transform.x);
+    const posY = property(clip, "transform.y", local, clip.transform.y);
+    const edit = (ev: globalThis.PointerEvent) =>
+      propertyEdit(
+        clip,
+        "transform",
+        {
+          x: posX + (ev.clientX - start.x) / box.width,
+          y: posY + (ev.clientY - start.y) / box.height,
+        },
+        current,
+      );
+    if (studio().playing) void studio().pause();
+    function drag(ev: globalThis.PointerEvent) {
+      patch({ liveClip: edit(ev).preview });
+    }
+    function stop(ev: globalThis.PointerEvent) {
+      window.removeEventListener("pointermove", drag);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      const x = ev.clientX - start.x,
+        y = ev.clientY - start.y;
+      if (ev.type === "pointercancel" || Math.abs(x) + Math.abs(y) < 3) {
+        patch({ liveClip: null });
+        return;
+      }
+      void studio().dispatch(edit(ev).command);
+    }
+    window.addEventListener("pointermove", drag);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  }
+  return (
+    <section ref={host} aria-label="Preview" className={"monitor panel" + (full ? " full" : "")}>
+      <div className="monitor-tools">
+        {source ? (
+          <>
+            <button className="source-close" onClick={() => studio().openInSource(null)}>
+              <X size={15} />
+              Source
+            </button>
+            <h2>{source.name}</h2>
+          </>
+        ) : (
+          <>
+            <h2>Preview</h2>
+            <Menu
+              label="Aspect ratio"
+              className="aspect"
+              items={["16:9", "9:16", "1:1", "4:5", "4:3", "21:9"].map((name, i) => ({
+                label: name,
+                active: aspect(p) === name,
+                run: () =>
+                  studio().dispatch({
+                    type: "update_project_settings",
+                    settings: {
+                      ...p.settings,
+                      width: [1920, 1080, 1080, 1080, 1440, 2520][i],
+                      height: [1080, 1920, 1080, 1350, 1080, 1080][i],
+                    },
+                  }),
+              }))}
+            >
+              <ScreenRatio size={15} />
+              {aspect(p)}
+              <ChevronDown size={13} />
+            </Menu>
+          </>
+        )}
+        <div className="spacer" />
+        <Menu
+          label="Preview zoom"
+          className="fit"
+          align="end"
+          items={["Fit", "50%", "75%", "100%", "150%", "200%"].map((z) => ({
+            label: z,
+            active: z === zoom,
+            run: () => scale(z),
+          }))}
+        >
+          {zoom}
+          <ChevronDown size={14} />
+        </Menu>
+        <IconButton label="Safe margins" active={guides} onClick={() => showGuides(!guides)}>
+          <SafeArea size={16} />
+        </IconButton>
+        <Menu
+          label="Playback options"
+          align="end"
+          className="icon"
+          items={[
+            { label: "Loop playback", active: loop, icon: Repeat, run: () => studio().setLoop(!loop) },
+            null,
+            ...[1, 2, 4].map((q, i) => ({
+              label: ["Full quality", "Half quality", "Quarter quality"][i],
+              active: q === quality,
+              run: () => studio().setQuality(q),
+            })),
+            null,
+            { label: "Sequence settings", icon: Scaling, run: () => studio().setDialog("sequence") },
+          ]}
+        >
+          <MoreHorizontal size={18} />
+        </Menu>
+      </div>
+      <div className="viewer">
+        <div className="viewport">
+          <div
+            className="picture"
+            onPointerDown={move}
+            style={{
+              aspectRatio,
+              width: `min(100cqw, ${aspectRatio * 100}cqh)`,
+              transform: zoom === "Fit" ? "" : `scale(${parseInt(zoom) / 100})`,
+            }}
+          >
+            {source?.kind === "audio" && (
+              <div className="source-wave">
+                <Wave asset={source} />
+              </div>
+            )}
+            <div className="media-plane">
+              {desktop ? <NativeFrame source={source} /> : <BrowserFrame source={source} />}
+            </div>
+            {!source && !duration(p) && (
+              <div className="empty monitor-empty">
+                <Monitor size={28} />
+                <b>Your preview starts here</b>
+                <p>Drag a clip to the timeline.</p>
+              </div>
+            )}
+            {missing && !source && (
+              <div className="empty monitor-empty">
+                <FileWarning />
+                Media offline
+              </div>
+            )}
+            {guides && (
+              <div className="guides">
+                <i />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+      {source && <SourceBar source={source} />}
+      <Transport source={source} full={full} toggleFull={toggleFull} />
+    </section>
+  );
+}

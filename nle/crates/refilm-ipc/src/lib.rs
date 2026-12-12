@@ -1,4 +1,6 @@
+mod assistant;
 use anyhow::Context;
+pub use assistant::{compact_state, LastRequest, StateQuery};
 use base64::Engine;
 use refilm_core::{
     ActivityEntry, CheckpointInfo, Command, CommandOrigin, CommandResult, Project, ProjectStore,
@@ -23,6 +25,28 @@ pub fn default_socket_path() -> PathBuf {
 pub enum IpcRequest {
     Ping,
     GetProject,
+    AgentState {
+        client: String,
+        query: StateQuery,
+    },
+    AgentEdit {
+        client: String,
+        project_id: Option<String>,
+        command: Command,
+        revision: Option<u64>,
+    },
+    AgentImport {
+        client: String,
+        project_id: Option<String>,
+        path: String,
+        track_id: Option<String>,
+        start_us: Option<TimeUs>,
+        revision: Option<u64>,
+    },
+    AgentExport {
+        output_path: String,
+        options: ExportOptions,
+    },
     GetActivity,
     Dispatch {
         command: Command,
@@ -73,6 +97,9 @@ pub enum IpcResponse {
 pub struct LiveSession {
     pub store: Mutex<ProjectStore>,
     pub compositor: Arc<Compositor>,
+    pub listening: std::sync::atomic::AtomicBool,
+    pub last_request: Mutex<LastRequest>,
+    on_review: Option<Arc<dyn Fn() + Send + Sync>>,
     pub on_change: Option<Arc<dyn Fn(&Project) + Send + Sync>>,
 }
 
@@ -83,6 +110,9 @@ impl LiveSession {
         on_change: Option<Arc<dyn Fn(&Project) + Send + Sync>>,
     ) -> Self {
         Self {
+            last_request: Mutex::default(),
+            listening: std::sync::atomic::AtomicBool::new(false),
+            on_review: None,
             store: Mutex::new(store),
             compositor,
             on_change,
@@ -110,6 +140,64 @@ impl LiveSession {
                 "pong": true,
                 "gpu": self.compositor.is_gpu_accelerated(),
             })),
+            IpcRequest::AgentState { client, query } => {
+                self.record_request(client);
+                compact_state(&self.store.lock().unwrap(), query)
+            }
+            IpcRequest::AgentEdit {
+                client,
+                command,
+                revision,
+                project_id,
+            } => {
+                self.record_request(client.clone());
+                self.submit_for_project(command, client, revision, project_id.as_deref())
+            }
+            IpcRequest::AgentImport {
+                client,
+                path,
+                track_id,
+                start_us,
+                revision,
+                project_id,
+            } => {
+                self.record_request(client.clone());
+                self.submit_media(
+                    &path,
+                    client,
+                    track_id,
+                    start_us,
+                    revision,
+                    project_id.as_deref(),
+                )
+            }
+            IpcRequest::AgentExport {
+                output_path,
+                options,
+            } => {
+                let project = {
+                    let store = self.store.lock().unwrap();
+                    anyhow::ensure!(
+                        store.review.automatic,
+                        "Export from ReFilm or enable automatic mode first"
+                    );
+                    store.project().clone()
+                };
+                anyhow::ensure!(
+                    !Path::new(&output_path).exists(),
+                    "Choose an unused export path"
+                );
+                export_project(&project, &output_path, &options)?;
+                Ok(serde_json::json!({"exported":output_path}))
+            }
+            IpcRequest::Dispatch {
+                command,
+                origin: CommandOrigin::AiAgent,
+            } => self.submit_edit(command, "MCP".into(), None),
+            IpcRequest::ImportFile {
+                path,
+                origin: CommandOrigin::AiAgent,
+            } => self.submit_media(&path, "MCP".into(), None, None, None, None),
             IpcRequest::GetProject => {
                 let guard = self.store.lock().unwrap();
                 Ok(serde_json::to_value(guard.project())?)
@@ -146,6 +234,10 @@ impl LiveSession {
             }
             IpcRequest::Undo { origin } => {
                 let mut guard = self.store.lock().unwrap();
+                anyhow::ensure!(
+                    origin != CommandOrigin::AiAgent || guard.review.automatic,
+                    "Use the studio history controls or enable automatic mode first"
+                );
                 let rev = guard.undo(origin)?;
                 let snap = guard.project().clone();
                 drop(guard);
@@ -154,6 +246,10 @@ impl LiveSession {
             }
             IpcRequest::Redo { origin } => {
                 let mut guard = self.store.lock().unwrap();
+                anyhow::ensure!(
+                    origin != CommandOrigin::AiAgent || guard.review.automatic,
+                    "Use the studio history controls or enable automatic mode first"
+                );
                 let rev = guard.redo(origin)?;
                 let snap = guard.project().clone();
                 drop(guard);
@@ -167,6 +263,10 @@ impl LiveSession {
             }
             IpcRequest::RestoreCheckpoint { name, origin } => {
                 let mut guard = self.store.lock().unwrap();
+                anyhow::ensure!(
+                    origin != CommandOrigin::AiAgent || guard.review.automatic,
+                    "Use the studio history controls or enable automatic mode first"
+                );
                 let rev = guard.restore_checkpoint(&name, origin)?;
                 let snap = guard.project().clone();
                 drop(guard);
@@ -197,6 +297,10 @@ impl LiveSession {
                 height,
             } => {
                 let project = { self.store.lock().unwrap().project().clone() };
+                anyhow::ensure!(
+                    (1..=3840).contains(&width) && (1..=3840).contains(&height),
+                    "Invalid frame size"
+                );
                 let t = time_us.unwrap_or(project.playhead_us);
                 let frame = self.compositor.render_frame(&project, t, width, height)?;
                 let png = Compositor::encode_png(&frame)?;
@@ -222,11 +326,34 @@ impl LiveSession {
 }
 
 pub async fn serve_unix(session: Arc<LiveSession>, socket_path: PathBuf) -> anyhow::Result<()> {
-    if socket_path.exists() {
-        let _ = std::fs::remove_file(&socket_path);
+    use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+    if let Ok(meta) = std::fs::symlink_metadata(&socket_path) {
+        anyhow::ensure!(meta.file_type().is_socket(), "IPC path is not a socket");
+        match UnixStream::connect(&socket_path).await {
+            Ok(_) => anyhow::bail!("A ReFilm session is already using this socket"),
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
+                std::fs::remove_file(&socket_path)?
+            }
+            Err(e) => return Err(e.into()),
+        }
     }
     let listener = UnixListener::bind(&socket_path)
         .with_context(|| format!("failed to bind IPC socket {}", socket_path.display()))?;
+    std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600))?;
+    struct Listening<'a>(&'a LiveSession);
+    impl Drop for Listening<'_> {
+        fn drop(&mut self) {
+            self.0
+                .listening
+                .store(false, std::sync::atomic::Ordering::Release);
+            self.0.signal_review();
+        }
+    }
+    session
+        .listening
+        .store(true, std::sync::atomic::Ordering::Release);
+    session.signal_review();
+    let _listening = Listening(&session);
     tracing::info!("ReFilm IPC listening on {}", socket_path.display());
 
     loop {
@@ -267,9 +394,12 @@ pub async fn send_request(
     socket_path: &Path,
     req: &IpcRequest,
 ) -> anyhow::Result<serde_json::Value> {
-    let mut stream = UnixStream::connect(socket_path)
-        .await
-        .with_context(|| format!("cannot connect to live ReFilm app at {}", socket_path.display()))?;
+    let mut stream = UnixStream::connect(socket_path).await.with_context(|| {
+        format!(
+            "cannot connect to live ReFilm app at {}",
+            socket_path.display()
+        )
+    })?;
     let mut payload = serde_json::to_string(req)?;
     payload.push('\n');
     stream.write_all(payload.as_bytes()).await?;

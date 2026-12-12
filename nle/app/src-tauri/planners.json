@@ -1,0 +1,4 @@
+[
+  { "instance": "antigravity", "model": "gemini-4-hydrogen" },
+  { "instance": "antigravity_3", "model": "gemini-4-hydrogen" }
+]

@@ -1,18 +1,19 @@
 export type TrackKind = "video" | "audio" | "subtitle";
 export type MediaKind = "video" | "audio" | "image";
-export type BlendMode = "normal" | "multiply" | "screen" | "overlay" | "add";
+export type BlendMode = "normal" | "multiply" | "screen" | "overlay" | "add" | "soft_light" | "difference";
 export type Easing = "linear" | "ease_in" | "ease_out" | "ease_in_out" | "hold";
+export type TransitionKind =
+  | "cross_dissolve"
+  | "dip_to_black"
+  | "dip_to_white"
+  | "wipe_left"
+  | "wipe_right"
+  | "wipe_up"
+  | "wipe_down"
+  | "push_left"
+  | "zoom";
 
-export type ToolId =
-  | "select"
-  | "razor"
-  | "ripple"
-  | "roll"
-  | "slip"
-  | "slide"
-  | "hand"
-  | "zoom"
-  | "text";
+export type ToolId = "select" | "razor" | "ripple" | "roll" | "slip" | "slide" | "hand" | "zoom" | "text";
 
 export type WorkspaceId = "edit" | "cut" | "color" | "audio" | "captions" | "agent";
 export type ThemeMode = "dark" | "light";
@@ -38,7 +39,15 @@ export interface MediaAsset {
   fps: number;
   has_audio: boolean;
   sample_rate: number;
-  /** Optional UI metadata for AI-tagged items & offline/relink states */
+  codec?: string | null;
+  pix_fmt?: string | null;
+  bit_depth?: number | null;
+  color_space?: string | null;
+  is_vfr?: boolean;
+  audio_channels?: number;
+  file_size_bytes?: number;
+  has_alpha?: boolean;
+  offline?: boolean;
   ai_tags?: ("transcribed" | "scene_split" | "faces")[];
   tags?: string[];
   missing?: boolean;
@@ -55,6 +64,29 @@ export interface Transform {
   opacity: number;
   anchor_x: number;
   anchor_y: number;
+}
+
+export interface CropProps {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+  feather: number;
+}
+
+export interface ClipTransition {
+  kind: TransitionKind;
+  duration_us: number;
+}
+
+export interface TextStyle {
+  font_size: number;
+  color: string;
+  bg_color: string;
+  bg_opacity: number;
+  stroke_width: number;
+  align: "left" | "center" | "right";
+  position_y: number;
 }
 
 export interface ColorGrade {
@@ -80,6 +112,12 @@ export interface AudioProps {
   muted: boolean;
   fade_in_us: number;
   fade_out_us: number;
+}
+
+export interface TrackEq {
+  low_db: number;
+  mid_db: number;
+  high_db: number;
 }
 
 export interface Keyframe {
@@ -109,11 +147,15 @@ export interface Clip {
   label_color?: string | null;
   category?: "video" | "audio" | "title" | "effect" | "adjustment";
   transform: Transform;
+  crop?: CropProps;
+  transition_in?: ClipTransition | null;
+  transition_out?: ClipTransition | null;
   color: ColorGrade;
   audio: AudioProps;
   effects: Effect[];
   keyframes: Record<string, Keyframe[]>;
   text?: string | null;
+  text_style?: TextStyle | null;
   transition_in_us?: number;
   transition_out_us?: number;
 }
@@ -130,6 +172,7 @@ export interface Track {
   sync_lock: boolean;
   gain: number;
   pan: number;
+  eq?: TrackEq;
   clips: Clip[];
   height_preset?: TrackHeightPreset;
   collapsed?: boolean;
@@ -140,6 +183,26 @@ export interface Marker {
   time_us: number;
   label: string;
   color: string;
+}
+
+export interface TranscriptWord {
+  text: string;
+  start_us: number;
+  end_us: number;
+  filler?: boolean;
+}
+
+export interface TranscriptSegment {
+  id: string;
+  clip_id?: string;
+  asset_id?: string | null;
+  speaker: string;
+  start_us: number;
+  end_us: number;
+  text: string;
+  has_filler?: boolean;
+  deleted?: boolean;
+  words?: TranscriptWord[];
 }
 
 export interface Project {
@@ -154,6 +217,7 @@ export interface Project {
   in_point_us?: number | null;
   out_point_us?: number | null;
   use_proxies: boolean;
+  transcripts?: TranscriptSegment[];
   selected_clip_ids: string[];
   revision: number;
 }
@@ -181,10 +245,12 @@ export interface HistoryEntry {
 export interface AudioLevels {
   master_left_db: number;
   master_right_db: number;
+  master_lufs?: number;
   track_peaks_db: Record<string, number>;
 }
 
 export interface PlaybackTick {
+  project_id: string;
   time_us: number;
   playing: boolean;
   rate: number;
@@ -200,9 +266,121 @@ export interface PlaybackTick {
 export interface EngineInfo {
   gpu: boolean;
   gpu_adapter?: string | null;
+  gpu_backend?: string | null;
+  hw_decoder?: string;
+  recommended_encoder?: string;
   audio_device_active: boolean;
+  audio_device_name?: string | null;
+  audio_sample_rate?: number;
+  audio_buffer_frames?: number;
+  shotcut_bundle?: boolean;
+  melt_available?: boolean;
+  whisper_available?: boolean;
+  cache_disk_bytes?: number;
   ipc_socket: string;
   runtime_mode?: "tauri" | "browser";
+}
+
+export interface GpuAdapterInfo {
+  index: number;
+  name: string;
+  backend: string;
+  device_type: string;
+  vendor_id: number;
+  device_id: number;
+  driver: string;
+  driver_info: string;
+  is_preferred: boolean;
+}
+
+export interface VideoCodecCapability {
+  id: string;
+  label: string;
+  codec: string;
+  hardware: boolean;
+  available: boolean;
+  verified: boolean;
+}
+
+export interface AudioDeviceInfo {
+  host: string;
+  name: string;
+  is_default: boolean;
+  default_sample_rate: number;
+  max_channels: number;
+  supported_sample_rates: number[];
+}
+
+export interface ToolchainInfo {
+  shotcut_root: string | null;
+  ffmpeg_path: string;
+  ffprobe_path: string;
+  melt_path: string | null;
+  whisper_cli_path: string | null;
+  whisper_vad_path: string | null;
+  whisper_models: string[];
+  ffmpeg_version: string;
+  ffmpeg_major: number;
+  melt_version: string | null;
+  uses_shotcut_bundle: boolean;
+}
+
+export interface HardwareDriversReport {
+  gpus: GpuAdapterInfo[];
+  active_gpu_name: string | null;
+  hw_decoders: string[];
+  active_hw_decoder: string;
+  encoders: VideoCodecCapability[];
+  recommended_encoder: string;
+  audio_devices: AudioDeviceInfo[];
+  active_audio_device: string | null;
+  active_audio_sample_rate: number;
+  active_audio_buffer_frames: number;
+  toolchain: ToolchainInfo;
+}
+
+export interface IngestProgressEvent {
+  asset_id: string;
+  asset_name: string;
+  stage: "proxy" | "waveform" | "thumbnails" | "transcribe" | "scenes";
+  status: "queued" | "running" | "done" | "skipped" | "error";
+  progress: number;
+  detail?: string | null;
+}
+
+export interface ExportOptions {
+  width?: number | null;
+  height?: number | null;
+  fps?: number | null;
+  crf?: number;
+  preset?: string;
+  encoder?: string;
+  video_bitrate_kbps?: number;
+  audio_bitrate_kbps?: number;
+  use_in_out_range?: boolean;
+  format?: string | null;
+}
+
+export interface ExportEstimate {
+  estimated_bytes: number;
+  estimated_secs: number;
+  resolved_encoder: string;
+  hardware_accelerated: boolean;
+  duration_secs: number;
+  total_frames: number;
+}
+
+export interface ExportProgress {
+  job_id: string;
+  frame: number;
+  total_frames: number;
+  percent: number;
+  fps: number;
+  eta_secs: number;
+  encoder: string;
+  status: "queued" | "rendering" | "done" | "cancelled" | "error";
+  output_path: string;
+  error?: string | null;
 }
 
 export interface VideoScopes {
@@ -225,13 +403,7 @@ export interface VideoScopes {
    Human + Agent Collaboration Types
    ========================================================================== */
 
-export type AgentStatus =
-  | "idle"
-  | "reading"
-  | "planning"
-  | "editing"
-  | "waiting_approval"
-  | "error";
+export type AgentStatus = "idle" | "reading" | "planning" | "editing" | "waiting_approval" | "error";
 
 export type AgentPermission = "read_only" | "propose" | "direct";
 
@@ -251,12 +423,7 @@ export interface Collaborator {
 }
 
 export type ProposalHunkKind =
-  | "add_clip"
-  | "trim_clip"
-  | "split_clip"
-  | "delete_clip"
-  | "add_caption"
-  | "color_grade";
+  "add_clip" | "trim_clip" | "split_clip" | "delete_clip" | "add_caption" | "color_grade";
 
 export interface ProposalHunk {
   id: string;
@@ -268,9 +435,7 @@ export interface ProposalHunk {
   start_us: number;
   duration_us: number;
   status: "pending" | "accepted" | "rejected";
-  /** Typed command payload executed on accept */
   command: Record<string, unknown>;
-  /** Visual ghost metadata */
   label?: string;
   text?: string;
 }
@@ -288,7 +453,7 @@ export interface AgentProposal {
 export interface AgentLock {
   id: string;
   scope: "track" | "clip" | "range";
-  target_id?: string; // track_id or clip_id
+  target_id?: string;
   start_us?: number;
   end_us?: number;
   owner_name: string;
@@ -314,17 +479,6 @@ export interface TimelineComment {
   resolved: boolean;
   timestamp_ms: number;
   replies: CommentReply[];
-}
-
-export interface TranscriptSegment {
-  id: string;
-  clip_id: string;
-  speaker: string;
-  start_us: number;
-  end_us: number;
-  text: string;
-  has_filler?: boolean;
-  deleted?: boolean;
 }
 
 export interface PromptMentionChip {
@@ -380,11 +534,16 @@ export interface ExportJob {
   id: string;
   preset: string;
   filename: string;
+  output_path?: string;
   resolution: string;
   fps: number;
+  encoder?: string;
   est_size_mb: number;
   progress: number;
-  status: "queued" | "rendering" | "done" | "error";
+  render_fps?: number;
+  eta_secs?: number;
+  status: "queued" | "rendering" | "done" | "cancelled" | "error";
+  error?: string | null;
 }
 
 export interface ShortcutBinding {
@@ -395,7 +554,7 @@ export interface ShortcutBinding {
 }
 
 /* ==========================================================================
-   Timecode & Audio Utilities
+   Timecode, Audio & Byte Utilities
    ========================================================================== */
 
 export function formatTimecode(us: number): string {
@@ -417,7 +576,7 @@ export function formatSmpteTimecode(us: number, fps = 30): string {
   const neg = us < 0;
   const safeFps = fps > 0 && Number.isFinite(fps) ? fps : 30;
   const nominal = Math.max(1, Math.round(safeFps));
-  const totalFrames = Math.floor((Math.abs(us) / 1_000_000) * safeFps);
+  const totalFrames = Math.floor(((Math.abs(us) + 0.5) / 1_000_000) * safeFps);
   const ff = totalFrames % nominal;
   const totalSecs = Math.floor(totalFrames / nominal);
   const ss = totalSecs % 60;
@@ -435,21 +594,26 @@ export function parseSmpteTimecode(input: string, fps = 30): number | null {
   if (/^\d+(\.\d+)?$/.test(clean)) {
     return Math.round(parseFloat(clean) * 1_000_000);
   }
-  const parts = clean.split(/[:;.]/).map((s) => parseInt(s, 10));
+  if (!/^\d+(?:[:;.]\d+){1,3}$/.test(clean)) return null;
+  const parts = clean.split(/[:;.]/).map(Number);
   if (parts.some((n) => Number.isNaN(n))) return null;
-  const safeFps = Math.max(1, Math.round(fps));
+  const actualFps = fps > 0 && Number.isFinite(fps) ? fps : 30;
+  const safeFps = Math.max(1, Math.round(actualFps));
   if (parts.length === 4) {
     const [hh, mm, ss, ff] = parts;
-    const totalFrames = ((hh * 3600 + mm * 60 + ss) * safeFps) + ff;
-    return Math.round((totalFrames / safeFps) * 1_000_000);
+    if (mm > 59 || ss > 59 || ff >= safeFps) return null;
+    const totalFrames = (hh * 3600 + mm * 60 + ss) * safeFps + ff;
+    return Math.round((totalFrames / actualFps) * 1_000_000);
   }
   if (parts.length === 3) {
     const [mm, ss, ff] = parts;
-    const totalFrames = ((mm * 60 + ss) * safeFps) + ff;
-    return Math.round((totalFrames / safeFps) * 1_000_000);
+    if (ss > 59 || ff >= safeFps) return null;
+    const totalFrames = (mm * 60 + ss) * safeFps + ff;
+    return Math.round((totalFrames / actualFps) * 1_000_000);
   }
   if (parts.length === 2) {
     const [mm, ss] = parts;
+    if (ss > 59) return null;
     return (mm * 60 + ss) * 1_000_000;
   }
   return null;
@@ -459,4 +623,11 @@ export function gainToDb(gain: number): string {
   if (gain <= 0.001) return "-∞ dB";
   const db = 20 * Math.log10(gain);
   return `${db >= 0 ? "+" : ""}${db.toFixed(1)} dB`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return "0 MB";
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }

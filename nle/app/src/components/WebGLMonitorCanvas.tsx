@@ -60,7 +60,8 @@ export const WebGLMonitorCanvas: React.FC<Props> = ({
     const gl = canvas.getContext("webgl2", {
       alpha: false,
       antialias: false,
-      preserveDrawingBuffer: false,
+      // Keep the paused frame through WebKit resizes and visibility changes.
+      preserveDrawingBuffer: true,
       powerPreference: "high-performance",
     });
     if (!gl) return;
@@ -96,7 +97,7 @@ export const WebGLMonitorCanvas: React.FC<Props> = ({
   useEffect(() => {
     const canvas = canvasRef.current;
     const ctx = glRef.current;
-    if (!canvas || !ctx || !frameBuffer || frameBuffer.byteLength < 24) return;
+    if (!canvas || !frameBuffer || frameBuffer.byteLength < 24) return;
 
     const view = new DataView(frameBuffer);
     const width = view.getUint32(0, true);
@@ -105,13 +106,23 @@ export const WebGLMonitorCanvas: React.FC<Props> = ({
     if (width === 0 || height === 0 || frameBuffer.byteLength < expected) return;
 
     const pixels = new Uint8Array(frameBuffer, 24, width * height * 4);
-    const { gl, tex } = ctx;
 
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
     }
 
+    if (!ctx) {
+      const cpu = canvas.getContext("2d", { alpha: false });
+      if (cpu)
+        cpu.putImageData(
+          new ImageData(new Uint8ClampedArray(frameBuffer, 24, width * height * 4), width, height),
+          0,
+          0,
+        );
+      return;
+    }
+    const { gl, tex } = ctx;
     gl.bindTexture(gl.TEXTURE_2D, tex);
     if (ctx.texW !== width || ctx.texH !== height) {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);

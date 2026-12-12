@@ -85,6 +85,8 @@ fn build_3_layer_project(clip_path: &str, width: u32, height: u32, fps: f64) -> 
                 source_in_us: Some(0),
                 duration_us: None,
                 text: None,
+                text_style: None,
+                audio: None,
             },
             CommandOrigin::Cli,
         )?;

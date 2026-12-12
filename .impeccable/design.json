@@ -1,0 +1,946 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-12T16:19:36Z",
+  "title": "Design System: ReFilm Studio",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Action blue",
+        "tonalRamp": [
+          "oklch(15% 0.0334 257.5)",
+          "oklch(26% 0.0735 257.5)",
+          "oklch(38% 0.1069 257.5)",
+          "oklch(49% 0.1337 257.5)",
+          "oklch(61% 0.1337 257.5)",
+          "oklch(72% 0.1069 257.5)",
+          "oklch(84% 0.0668 257.5)",
+          "oklch(95% 0.0200 257.5)"
+        ]
+      },
+      "on-primary": {
+        "role": "primary",
+        "displayName": "Deep ink",
+        "tonalRamp": [
+          "oklch(15% 0.0098 255.7)",
+          "oklch(26% 0.0215 255.7)",
+          "oklch(38% 0.0313 255.7)",
+          "oklch(49% 0.0391 255.7)",
+          "oklch(61% 0.0391 255.7)",
+          "oklch(72% 0.0313 255.7)",
+          "oklch(84% 0.0195 255.7)",
+          "oklch(95% 0.0059 255.7)"
+        ]
+      },
+      "primary-hover": {
+        "role": "primary",
+        "displayName": "Action blue on hover",
+        "tonalRamp": [
+          "oklch(15% 0.0248 254.8)",
+          "oklch(26% 0.0545 254.8)",
+          "oklch(38% 0.0793 254.8)",
+          "oklch(49% 0.0991 254.8)",
+          "oklch(61% 0.0991 254.8)",
+          "oklch(72% 0.0793 254.8)",
+          "oklch(84% 0.0495 254.8)",
+          "oklch(95% 0.0149 254.8)"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Focus blue",
+        "tonalRamp": [
+          "oklch(15% 0.0287 256.1)",
+          "oklch(26% 0.0632 256.1)",
+          "oklch(38% 0.0919 256.1)",
+          "oklch(49% 0.1149 256.1)",
+          "oklch(61% 0.1149 256.1)",
+          "oklch(72% 0.0919 256.1)",
+          "oklch(84% 0.0574 256.1)",
+          "oklch(95% 0.0172 256.1)"
+        ]
+      },
+      "tint": {
+        "role": "primary",
+        "displayName": "Selection tint",
+        "tonalRamp": [
+          "oklch(15% 0.0137 255.2)",
+          "oklch(26% 0.0301 255.2)",
+          "oklch(38% 0.0438 255.2)",
+          "oklch(49% 0.0547 255.2)",
+          "oklch(61% 0.0547 255.2)",
+          "oklch(72% 0.0438 255.2)",
+          "oklch(84% 0.0274 255.2)",
+          "oklch(95% 0.0082 255.2)"
+        ]
+      },
+      "mint": {
+        "role": "secondary",
+        "displayName": "Mint",
+        "tonalRamp": [
+          "oklch(15% 0.0243 179.4)",
+          "oklch(26% 0.0535 179.4)",
+          "oklch(38% 0.0778 179.4)",
+          "oklch(49% 0.0972 179.4)",
+          "oklch(61% 0.0972 179.4)",
+          "oklch(72% 0.0778 179.4)",
+          "oklch(84% 0.0486 179.4)",
+          "oklch(95% 0.0146 179.4)"
+        ]
+      },
+      "error": {
+        "role": "tertiary",
+        "displayName": "Coral",
+        "tonalRamp": [
+          "oklch(15% 0.0326 18.7)",
+          "oklch(26% 0.0716 18.7)",
+          "oklch(38% 0.1042 18.7)",
+          "oklch(49% 0.1302 18.7)",
+          "oklch(61% 0.1302 18.7)",
+          "oklch(72% 0.1042 18.7)",
+          "oklch(84% 0.0651 18.7)",
+          "oklch(95% 0.0195 18.7)"
+        ]
+      },
+      "destructive": {
+        "role": "tertiary",
+        "displayName": "Remove red",
+        "tonalRamp": [
+          "oklch(15% 0.0430 21.3)",
+          "oklch(26% 0.0946 21.3)",
+          "oklch(38% 0.1376 21.3)",
+          "oklch(49% 0.1721 21.3)",
+          "oklch(61% 0.1721 21.3)",
+          "oklch(72% 0.1376 21.3)",
+          "oklch(84% 0.0860 21.3)",
+          "oklch(95% 0.0258 21.3)"
+        ]
+      },
+      "destructive-hover": {
+        "role": "tertiary",
+        "displayName": "Remove red on hover",
+        "tonalRamp": [
+          "oklch(15% 0.0392 21.0)",
+          "oklch(26% 0.0861 21.0)",
+          "oklch(38% 0.1253 21.0)",
+          "oklch(49% 0.1566 21.0)",
+          "oklch(61% 0.1566 21.0)",
+          "oklch(72% 0.1253 21.0)",
+          "oklch(84% 0.0783 21.0)",
+          "oklch(95% 0.0235 21.0)"
+        ]
+      },
+      "status-warn": {
+        "role": "tertiary",
+        "displayName": "Amber",
+        "tonalRamp": [
+          "oklch(15% 0.0279 75.4)",
+          "oklch(26% 0.0613 75.4)",
+          "oklch(38% 0.0892 75.4)",
+          "oklch(49% 0.1114 75.4)",
+          "oklch(61% 0.1114 75.4)",
+          "oklch(72% 0.0892 75.4)",
+          "oklch(84% 0.0557 75.4)",
+          "oklch(95% 0.0167 75.4)"
+        ]
+      },
+      "base": {
+        "role": "neutral",
+        "displayName": "Graphite base",
+        "tonalRamp": [
+          "oklch(15% 0.0016 271.0)",
+          "oklch(26% 0.0035 271.0)",
+          "oklch(38% 0.0051 271.0)",
+          "oklch(49% 0.0064 271.0)",
+          "oklch(61% 0.0064 271.0)",
+          "oklch(72% 0.0051 271.0)",
+          "oklch(84% 0.0032 271.0)",
+          "oklch(95% 0.0010 271.0)"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Panel graphite",
+        "tonalRamp": [
+          "oklch(15% 0.0021 264.4)",
+          "oklch(26% 0.0046 264.4)",
+          "oklch(38% 0.0066 264.4)",
+          "oklch(49% 0.0083 264.4)",
+          "oklch(61% 0.0083 264.4)",
+          "oklch(72% 0.0066 264.4)",
+          "oklch(84% 0.0041 264.4)",
+          "oklch(95% 0.0012 264.4)"
+        ]
+      },
+      "raised": {
+        "role": "neutral",
+        "displayName": "Raised graphite",
+        "tonalRamp": [
+          "oklch(15% 0.0026 260.7)",
+          "oklch(26% 0.0057 260.7)",
+          "oklch(38% 0.0082 260.7)",
+          "oklch(49% 0.0103 260.7)",
+          "oklch(61% 0.0103 260.7)",
+          "oklch(72% 0.0082 260.7)",
+          "oklch(84% 0.0051 260.7)",
+          "oklch(95% 0.0015 260.7)"
+        ]
+      },
+      "input": {
+        "role": "neutral",
+        "displayName": "Field surface",
+        "tonalRamp": [
+          "oklch(15% 0.0029 264.4)",
+          "oklch(26% 0.0064 264.4)",
+          "oklch(38% 0.0094 264.4)",
+          "oklch(49% 0.0117 264.4)",
+          "oklch(61% 0.0117 264.4)",
+          "oklch(72% 0.0094 264.4)",
+          "oklch(84% 0.0059 264.4)",
+          "oklch(95% 0.0018 264.4)"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "Hover surface",
+        "tonalRamp": [
+          "oklch(15% 0.0034 261.7)",
+          "oklch(26% 0.0075 261.7)",
+          "oklch(38% 0.0109 261.7)",
+          "oklch(49% 0.0136 261.7)",
+          "oklch(61% 0.0136 261.7)",
+          "oklch(72% 0.0109 261.7)",
+          "oklch(84% 0.0068 261.7)",
+          "oklch(95% 0.0020 261.7)"
+        ]
+      },
+      "stroke": {
+        "role": "neutral",
+        "displayName": "Divider",
+        "tonalRamp": [
+          "oklch(15% 0.0029 264.4)",
+          "oklch(26% 0.0063 264.4)",
+          "oklch(38% 0.0092 264.4)",
+          "oklch(49% 0.0115 264.4)",
+          "oklch(61% 0.0115 264.4)",
+          "oklch(72% 0.0092 264.4)",
+          "oklch(84% 0.0057 264.4)",
+          "oklch(95% 0.0017 264.4)"
+        ]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Strong border",
+        "tonalRamp": [
+          "oklch(15% 0.0040 266.5)",
+          "oklch(26% 0.0088 266.5)",
+          "oklch(38% 0.0129 266.5)",
+          "oklch(49% 0.0161 266.5)",
+          "oklch(61% 0.0161 266.5)",
+          "oklch(72% 0.0129 266.5)",
+          "oklch(84% 0.0080 266.5)",
+          "oklch(95% 0.0024 266.5)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Chalk",
+        "tonalRamp": [
+          "oklch(15% 0.0011 258.3)",
+          "oklch(26% 0.0025 258.3)",
+          "oklch(38% 0.0036 258.3)",
+          "oklch(49% 0.0045 258.3)",
+          "oklch(61% 0.0045 258.3)",
+          "oklch(72% 0.0036 258.3)",
+          "oklch(84% 0.0023 258.3)",
+          "oklch(95% 0.0007 258.3)"
+        ]
+      },
+      "sub": {
+        "role": "neutral",
+        "displayName": "Secondary text",
+        "tonalRamp": [
+          "oklch(15% 0.0030 264.5)",
+          "oklch(26% 0.0066 264.5)",
+          "oklch(38% 0.0096 264.5)",
+          "oklch(49% 0.0120 264.5)",
+          "oklch(61% 0.0120 264.5)",
+          "oklch(72% 0.0096 264.5)",
+          "oklch(84% 0.0060 264.5)",
+          "oklch(95% 0.0018 264.5)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted text",
+        "tonalRamp": [
+          "oklch(15% 0.0048 261.3)",
+          "oklch(26% 0.0105 261.3)",
+          "oklch(38% 0.0153 261.3)",
+          "oklch(49% 0.0192 261.3)",
+          "oklch(61% 0.0192 261.3)",
+          "oklch(72% 0.0153 261.3)",
+          "oklch(84% 0.0096 261.3)",
+          "oklch(95% 0.0029 261.3)"
+        ]
+      },
+      "light-primary": {
+        "role": "primary",
+        "displayName": "Light theme · Action blue",
+        "tonalRamp": [
+          "oklch(15% 0.0283 256.2)",
+          "oklch(26% 0.0622 256.2)",
+          "oklch(38% 0.0905 256.2)",
+          "oklch(49% 0.1131 256.2)",
+          "oklch(61% 0.1131 256.2)",
+          "oklch(72% 0.0905 256.2)",
+          "oklch(84% 0.0565 256.2)",
+          "oklch(95% 0.0170 256.2)"
+        ]
+      },
+      "light-accent": {
+        "role": "primary",
+        "displayName": "Light theme · Focus blue",
+        "tonalRamp": [
+          "oklch(15% 0.0401 257.5)",
+          "oklch(26% 0.0883 257.5)",
+          "oklch(38% 0.1284 257.5)",
+          "oklch(49% 0.1605 257.5)",
+          "oklch(61% 0.1605 257.5)",
+          "oklch(72% 0.1284 257.5)",
+          "oklch(84% 0.0803 257.5)",
+          "oklch(95% 0.0241 257.5)"
+        ]
+      },
+      "light-tint": {
+        "role": "primary",
+        "displayName": "Light theme · Selection tint",
+        "tonalRamp": [
+          "oklch(15% 0.0066 251.7)",
+          "oklch(26% 0.0145 251.7)",
+          "oklch(38% 0.0211 251.7)",
+          "oklch(49% 0.0264 251.7)",
+          "oklch(61% 0.0264 251.7)",
+          "oklch(72% 0.0211 251.7)",
+          "oklch(84% 0.0132 251.7)",
+          "oklch(95% 0.0040 251.7)"
+        ]
+      },
+      "light-mint": {
+        "role": "secondary",
+        "displayName": "Light theme · Mint",
+        "tonalRamp": [
+          "oklch(15% 0.0244 172.6)",
+          "oklch(26% 0.0536 172.6)",
+          "oklch(38% 0.0780 172.6)",
+          "oklch(49% 0.0975 172.6)",
+          "oklch(61% 0.0975 172.6)",
+          "oklch(72% 0.0780 172.6)",
+          "oklch(84% 0.0488 172.6)",
+          "oklch(95% 0.0146 172.6)"
+        ]
+      },
+      "light-error": {
+        "role": "tertiary",
+        "displayName": "Light theme · Coral",
+        "tonalRamp": [
+          "oklch(15% 0.0429 23.6)",
+          "oklch(26% 0.0943 23.6)",
+          "oklch(38% 0.1372 23.6)",
+          "oklch(49% 0.1715 23.6)",
+          "oklch(61% 0.1715 23.6)",
+          "oklch(72% 0.1372 23.6)",
+          "oklch(84% 0.0858 23.6)",
+          "oklch(95% 0.0257 23.6)"
+        ]
+      },
+      "light-status-warn": {
+        "role": "tertiary",
+        "displayName": "Light theme · Amber",
+        "tonalRamp": [
+          "oklch(15% 0.0267 64.6)",
+          "oklch(26% 0.0588 64.6)",
+          "oklch(38% 0.0855 64.6)",
+          "oklch(49% 0.1068 64.6)",
+          "oklch(61% 0.1068 64.6)",
+          "oklch(72% 0.0855 64.6)",
+          "oklch(84% 0.0534 64.6)",
+          "oklch(95% 0.0160 64.6)"
+        ]
+      },
+      "light-base": {
+        "role": "neutral",
+        "displayName": "Light theme · Graphite base",
+        "tonalRamp": [
+          "oklch(15% 0.0017 277.2)",
+          "oklch(26% 0.0038 277.2)",
+          "oklch(38% 0.0055 277.2)",
+          "oklch(49% 0.0069 277.2)",
+          "oklch(61% 0.0069 277.2)",
+          "oklch(72% 0.0055 277.2)",
+          "oklch(84% 0.0034 277.2)",
+          "oklch(95% 0.0010 277.2)"
+        ]
+      },
+      "light-panel": {
+        "role": "neutral",
+        "displayName": "Light theme · Panel graphite",
+        "tonalRamp": [
+          "oklch(15% 0.0004 247.8)",
+          "oklch(26% 0.0009 247.8)",
+          "oklch(38% 0.0014 247.8)",
+          "oklch(49% 0.0017 247.8)",
+          "oklch(61% 0.0017 247.8)",
+          "oklch(72% 0.0014 247.8)",
+          "oklch(84% 0.0009 247.8)",
+          "oklch(95% 0.0003 247.8)"
+        ]
+      },
+      "light-raised": {
+        "role": "neutral",
+        "displayName": "Light theme · Raised graphite",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.0)",
+          "oklch(26% 0.0000 0.0)",
+          "oklch(38% 0.0000 0.0)",
+          "oklch(49% 0.0000 0.0)",
+          "oklch(61% 0.0000 0.0)",
+          "oklch(72% 0.0000 0.0)",
+          "oklch(84% 0.0000 0.0)",
+          "oklch(95% 0.0000 0.0)"
+        ]
+      },
+      "light-input": {
+        "role": "neutral",
+        "displayName": "Light theme · Field surface",
+        "tonalRamp": [
+          "oklch(15% 0.0020 253.9)",
+          "oklch(26% 0.0044 253.9)",
+          "oklch(38% 0.0064 253.9)",
+          "oklch(49% 0.0080 253.9)",
+          "oklch(61% 0.0080 253.9)",
+          "oklch(72% 0.0064 253.9)",
+          "oklch(84% 0.0040 253.9)",
+          "oklch(95% 0.0012 253.9)"
+        ]
+      },
+      "light-hover": {
+        "role": "neutral",
+        "displayName": "Light theme · Hover surface",
+        "tonalRamp": [
+          "oklch(15% 0.0030 286.2)",
+          "oklch(26% 0.0067 286.2)",
+          "oklch(38% 0.0097 286.2)",
+          "oklch(49% 0.0121 286.2)",
+          "oklch(61% 0.0121 286.2)",
+          "oklch(72% 0.0097 286.2)",
+          "oklch(84% 0.0061 286.2)",
+          "oklch(95% 0.0018 286.2)"
+        ]
+      },
+      "light-stroke": {
+        "role": "neutral",
+        "displayName": "Light theme · Divider",
+        "tonalRamp": [
+          "oklch(15% 0.0024 286.2)",
+          "oklch(26% 0.0052 286.2)",
+          "oklch(38% 0.0076 286.2)",
+          "oklch(49% 0.0095 286.2)",
+          "oklch(61% 0.0095 286.2)",
+          "oklch(72% 0.0076 286.2)",
+          "oklch(84% 0.0047 286.2)",
+          "oklch(95% 0.0014 286.2)"
+        ]
+      },
+      "light-border": {
+        "role": "neutral",
+        "displayName": "Light theme · Strong border",
+        "tonalRamp": [
+          "oklch(15% 0.0028 286.2)",
+          "oklch(26% 0.0061 286.2)",
+          "oklch(38% 0.0089 286.2)",
+          "oklch(49% 0.0111 286.2)",
+          "oklch(61% 0.0111 286.2)",
+          "oklch(72% 0.0089 286.2)",
+          "oklch(84% 0.0055 286.2)",
+          "oklch(95% 0.0017 286.2)"
+        ]
+      },
+      "light-text": {
+        "role": "neutral",
+        "displayName": "Light theme · Chalk",
+        "tonalRamp": [
+          "oklch(15% 0.0042 285.2)",
+          "oklch(26% 0.0092 285.2)",
+          "oklch(38% 0.0134 285.2)",
+          "oklch(49% 0.0168 285.2)",
+          "oklch(61% 0.0168 285.2)",
+          "oklch(72% 0.0134 285.2)",
+          "oklch(84% 0.0084 285.2)",
+          "oklch(95% 0.0025 285.2)"
+        ]
+      },
+      "light-sub": {
+        "role": "neutral",
+        "displayName": "Light theme · Secondary text",
+        "tonalRamp": [
+          "oklch(15% 0.0057 285.4)",
+          "oklch(26% 0.0126 285.4)",
+          "oklch(38% 0.0183 285.4)",
+          "oklch(49% 0.0229 285.4)",
+          "oklch(61% 0.0229 285.4)",
+          "oklch(72% 0.0183 285.4)",
+          "oklch(84% 0.0114 285.4)",
+          "oklch(95% 0.0034 285.4)"
+        ]
+      },
+      "light-muted": {
+        "role": "neutral",
+        "displayName": "Light theme · Muted text",
+        "tonalRamp": [
+          "oklch(15% 0.0043 285.8)",
+          "oklch(26% 0.0095 285.8)",
+          "oklch(38% 0.0138 285.8)",
+          "oklch(49% 0.0173 285.8)",
+          "oklch(61% 0.0173 285.8)",
+          "oklch(72% 0.0138 285.8)",
+          "oklch(84% 0.0086 285.8)",
+          "oklch(95% 0.0026 285.8)"
+        ]
+      },
+      "video": {
+        "role": "secondary",
+        "displayName": "Slate video",
+        "tonalRamp": [
+          "oklch(15% 0.0138 256.6)",
+          "oklch(26% 0.0303 256.6)",
+          "oklch(38% 0.0441 256.6)",
+          "oklch(49% 0.0551 256.6)",
+          "oklch(61% 0.0551 256.6)",
+          "oklch(72% 0.0441 256.6)",
+          "oklch(84% 0.0276 256.6)",
+          "oklch(95% 0.0083 256.6)"
+        ]
+      },
+      "title": {
+        "role": "secondary",
+        "displayName": "Plum title",
+        "tonalRamp": [
+          "oklch(15% 0.0175 298.7)",
+          "oklch(26% 0.0385 298.7)",
+          "oklch(38% 0.0560 298.7)",
+          "oklch(49% 0.0701 298.7)",
+          "oklch(61% 0.0701 298.7)",
+          "oklch(72% 0.0560 298.7)",
+          "oklch(84% 0.0350 298.7)",
+          "oklch(95% 0.0105 298.7)"
+        ]
+      },
+      "audio": {
+        "role": "secondary",
+        "displayName": "Deep teal audio",
+        "tonalRamp": [
+          "oklch(15% 0.0138 182.7)",
+          "oklch(26% 0.0304 182.7)",
+          "oklch(38% 0.0442 182.7)",
+          "oklch(49% 0.0552 182.7)",
+          "oklch(61% 0.0552 182.7)",
+          "oklch(72% 0.0442 182.7)",
+          "oklch(84% 0.0276 182.7)",
+          "oklch(95% 0.0083 182.7)"
+        ]
+      },
+      "audio-text": {
+        "role": "secondary",
+        "displayName": "Pale mint label",
+        "tonalRamp": [
+          "oklch(15% 0.0115 176.1)",
+          "oklch(26% 0.0253 176.1)",
+          "oklch(38% 0.0369 176.1)",
+          "oklch(49% 0.0461 176.1)",
+          "oklch(61% 0.0461 176.1)",
+          "oklch(72% 0.0369 176.1)",
+          "oklch(84% 0.0230 176.1)",
+          "oklch(95% 0.0069 176.1)"
+        ]
+      },
+      "waveform": {
+        "role": "secondary",
+        "displayName": "Mint waveform",
+        "tonalRamp": [
+          "oklch(15% 0.0239 174.7)",
+          "oklch(26% 0.0526 174.7)",
+          "oklch(38% 0.0765 174.7)",
+          "oklch(49% 0.0956 174.7)",
+          "oklch(61% 0.0956 174.7)",
+          "oklch(72% 0.0765 174.7)",
+          "oklch(84% 0.0478 174.7)",
+          "oklch(95% 0.0143 174.7)"
+        ]
+      },
+      "audio-alt": {
+        "role": "secondary",
+        "displayName": "Blue audio",
+        "tonalRamp": [
+          "oklch(15% 0.0145 243.0)",
+          "oklch(26% 0.0318 243.0)",
+          "oklch(38% 0.0463 243.0)",
+          "oklch(49% 0.0579 243.0)",
+          "oklch(61% 0.0579 243.0)",
+          "oklch(72% 0.0463 243.0)",
+          "oklch(84% 0.0289 243.0)",
+          "oklch(95% 0.0087 243.0)"
+        ]
+      },
+      "waveform-alt": {
+        "role": "secondary",
+        "displayName": "Blue waveform",
+        "tonalRamp": [
+          "oklch(15% 0.0204 240.7)",
+          "oklch(26% 0.0448 240.7)",
+          "oklch(38% 0.0651 240.7)",
+          "oklch(49% 0.0814 240.7)",
+          "oklch(61% 0.0814 240.7)",
+          "oklch(72% 0.0651 240.7)",
+          "oklch(84% 0.0407 240.7)",
+          "oklch(95% 0.0122 240.7)"
+        ]
+      },
+      "clip-selection": {
+        "role": "primary",
+        "displayName": "Clip selection edge",
+        "tonalRamp": [
+          "oklch(15% 0.0148 250.8)",
+          "oklch(26% 0.0326 250.8)",
+          "oklch(38% 0.0474 250.8)",
+          "oklch(49% 0.0593 250.8)",
+          "oklch(61% 0.0593 250.8)",
+          "oklch(72% 0.0474 250.8)",
+          "oklch(84% 0.0297 250.8)",
+          "oklch(95% 0.0089 250.8)"
+        ]
+      },
+      "duration": {
+        "role": "neutral",
+        "displayName": "Duration backing",
+        "tonalRamp": [
+          "oklch(15% 0.0018 258.0)",
+          "oklch(26% 0.0040 258.0)",
+          "oklch(38% 0.0059 258.0)",
+          "oklch(49% 0.0073 258.0)",
+          "oklch(61% 0.0073 258.0)",
+          "oklch(72% 0.0059 258.0)",
+          "oklch(84% 0.0037 258.0)",
+          "oklch(95% 0.0011 258.0)"
+        ]
+      },
+      "white": {
+        "role": "neutral",
+        "displayName": "White",
+        "tonalRamp": [
+          "oklch(15% 0.0000 0.0)",
+          "oklch(26% 0.0000 0.0)",
+          "oklch(38% 0.0000 0.0)",
+          "oklch(49% 0.0000 0.0)",
+          "oklch(61% 0.0000 0.0)",
+          "oklch(72% 0.0000 0.0)",
+          "oklch(84% 0.0000 0.0)",
+          "oklch(95% 0.0000 0.0)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Dialog heading."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Panel title."
+      },
+      "section": {
+        "displayName": "Section",
+        "purpose": "Property group heading."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Shared interface and menu text."
+      },
+      "action": {
+        "displayName": "Action",
+        "purpose": "Secondary, ghost and destructive buttons."
+      },
+      "primary-action": {
+        "displayName": "Primary action",
+        "purpose": "Main confirmation in a dialog or toolbar."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Inspector rows and search fields."
+      },
+      "clip-label": {
+        "displayName": "Clip label",
+        "purpose": "Filename above frames or waveform."
+      },
+      "time": {
+        "displayName": "Time",
+        "purpose": "Transport timecode."
+      },
+      "ruler": {
+        "displayName": "Ruler",
+        "purpose": "Timeline ruler marks."
+      }
+    },
+    "shadows": [
+      {
+        "name": "overlay",
+        "value": "0 16px 46px rgb(0 0 0 / 40%)",
+        "purpose": "Menus, dialogs, review controls, compact side panels and notifications."
+      },
+      {
+        "name": "tooltip",
+        "value": "0 5px 18px #0005",
+        "purpose": "A small hint above a control."
+      },
+      {
+        "name": "clip-hover",
+        "value": "inset 0 0 0 1px #ffffff80",
+        "purpose": "Highlight the clip under the pointer."
+      },
+      {
+        "name": "clip-selection",
+        "value": "inset 0 0 0 2px #bcdcff",
+        "purpose": "Keep selected clip edges legible over footage."
+      }
+    ],
+    "motion": [
+      {
+        "name": "curve",
+        "value": "cubic-bezier(0.2, 0.8, 0.25, 1)",
+        "purpose": "Dialogs, switch thumbs and notifications."
+      },
+      {
+        "name": "button",
+        "value": "0.14s",
+        "purpose": "Change text, fill, border and opacity together."
+      },
+      {
+        "name": "quick-add",
+        "value": "0.15s",
+        "purpose": "Reveal the add control on a media poster."
+      },
+      {
+        "name": "modal-in",
+        "value": "0.18s",
+        "purpose": "Fade in from 98.5% scale."
+      },
+      {
+        "name": "toast-in",
+        "value": "0.17s",
+        "purpose": "Fade in and rise by 9px."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "0s",
+        "purpose": "Remove transitions and animations when reduced motion is requested."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "bin-max-width-245",
+        "value": "245px"
+      },
+      {
+        "name": "bin-min-width-390",
+        "value": "390px"
+      },
+      {
+        "name": "monitor-min-width-745",
+        "value": "745px"
+      },
+      {
+        "name": "monitor-max-width-600",
+        "value": "600px"
+      },
+      {
+        "name": "monitor-max-width-470",
+        "value": "470px"
+      },
+      {
+        "name": "inspector-max-width-292",
+        "value": "292px"
+      },
+      {
+        "name": "media-min-width-961",
+        "value": "961px"
+      },
+      {
+        "name": "media-min-width-1700",
+        "value": "1700px"
+      },
+      {
+        "name": "media-max-height-820",
+        "value": "820px"
+      },
+      {
+        "name": "media-max-width-1200",
+        "value": "1200px"
+      },
+      {
+        "name": "media-max-width-960",
+        "value": "960px"
+      },
+      {
+        "name": "media-max-width-720",
+        "value": "720px"
+      },
+      {
+        "name": "media-max-width-500",
+        "value": "500px"
+      },
+      {
+        "name": "media-max-height-620",
+        "value": "620px"
+      },
+      {
+        "name": "media-max-height-800",
+        "value": "800px"
+      },
+      {
+        "name": "media-max-width-1050",
+        "value": "1050px"
+      },
+      {
+        "name": "media-max-width-770",
+        "value": "770px"
+      },
+      {
+        "name": "media-max-width-540",
+        "value": "540px"
+      },
+      {
+        "name": "media-max-width-650",
+        "value": "650px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Confirm a proposed edit.",
+      "html": "<button class=\"ds-primary\" type=\"button\"><svg aria-hidden=\"true\" width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 6 9 17l-5-5\" vector-effect=\"non-scaling-stroke\"/></svg>Apply edit</button>",
+      "css": ".ds-primary{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:33px;padding:0 13px;border:0;border-radius:var(--radius-control,5px);cursor:pointer;white-space:nowrap;font:610 13px/1.1 var(--ui, \"Inter Variable\", Inter, system-ui, sans-serif);letter-spacing:-.006em;transition:color .14s,background-color .14s,border-color .14s,opacity .14s;background:var(--primary,#74adff);color:#091627}.ds-primary:not(:disabled):hover{background:#94c3ff}.ds-primary:focus-visible{outline:2px solid var(--accent,#85b9ff);outline-offset:2px;}.ds-primary:not(:disabled):active{filter:brightness(.93)}.ds-primary:disabled{opacity:.38;cursor:default}@media(prefers-reduced-motion:reduce){.ds-primary{transition:none}}"
+    },
+    {
+      "name": "Secondary action",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Compare the proposed edit with the original.",
+      "html": "<button class=\"ds-secondary\" type=\"button\"><svg aria-hidden=\"true\" width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0\" vector-effect=\"non-scaling-stroke\"/><circle cx=\"12\" cy=\"12\" r=\"3\" vector-effect=\"non-scaling-stroke\"/></svg>Compare</button>",
+      "css": ".ds-secondary{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:33px;padding:0 13px;border:0;border-radius:var(--radius-control,5px);cursor:pointer;white-space:nowrap;font:560 13px/1.1 var(--ui, \"Inter Variable\", Inter, system-ui, sans-serif);letter-spacing:-.006em;transition:color .14s,background-color .14s,border-color .14s,opacity .14s;background:var(--hover,#30343b);color:var(--text,#f2f4f7)}.ds-secondary:not(:disabled):hover{background:var(--border,#42464f)}.ds-secondary:focus-visible{outline:2px solid var(--accent,#85b9ff);outline-offset:2px;}.ds-secondary:not(:disabled):active{filter:brightness(.93)}.ds-secondary:disabled{opacity:.38;cursor:default}@media(prefers-reduced-motion:reduce){.ds-secondary{transition:none}}"
+    },
+    {
+      "name": "Cancel",
+      "kind": "button",
+      "refersTo": "button-ghost",
+      "description": "Close a dialog without applying its changes.",
+      "html": "<button class=\"ds-ghost\" type=\"button\">Cancel</button>",
+      "css": ".ds-ghost{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:33px;padding:0 13px;border:0;border-radius:var(--radius-control,5px);cursor:pointer;white-space:nowrap;font:560 13px/1.1 var(--ui, \"Inter Variable\", Inter, system-ui, sans-serif);letter-spacing:-.006em;transition:color .14s,background-color .14s,border-color .14s,opacity .14s;background:transparent;color:var(--sub,#c2c6ce)}.ds-ghost:not(:disabled):hover{background:var(--hover,#30343b);color:var(--text,#f2f4f7)}.ds-ghost:focus-visible{outline:2px solid var(--accent,#85b9ff);outline-offset:2px;}.ds-ghost:not(:disabled):active{filter:brightness(.93)}.ds-ghost:disabled{opacity:.38;cursor:default}@media(prefers-reduced-motion:reduce){.ds-ghost{transition:none}}"
+    },
+    {
+      "name": "Remove media",
+      "kind": "button",
+      "refersTo": "button-destructive",
+      "description": "Confirm removal from the project.",
+      "html": "<button class=\"ds-destructive\" type=\"button\">Remove</button>",
+      "css": ".ds-destructive{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:33px;padding:0 13px;border:0;border-radius:var(--radius-control,5px);cursor:pointer;white-space:nowrap;font:560 13px/1.1 var(--ui, \"Inter Variable\", Inter, system-ui, sans-serif);letter-spacing:-.006em;transition:color .14s,background-color .14s,border-color .14s,opacity .14s;background:var(--destructive,#bd353f);color:white}.ds-destructive:not(:disabled):hover{background:var(--destructive-hover,#a42b35);color:white}.ds-destructive:focus-visible{outline:2px solid var(--accent,#85b9ff);outline-offset:2px;}.ds-destructive:not(:disabled):active{filter:brightness(.93)}.ds-destructive:disabled{opacity:.38;cursor:default}@media(prefers-reduced-motion:reduce){.ds-destructive{transition:none}}"
+    },
+    {
+      "name": "AI Assist",
+      "kind": "button",
+      "refersTo": "button-assist",
+      "description": "Open optional editing tools.",
+      "html": "<button class=\"ds-assist\" type=\"button\"><svg aria-hidden=\"true\" width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.45\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 6h8L6 18H3ZM11 18l5-12h5l-5 12Z\" fill=\"var(--sub,#c2c6ce)\" stroke=\"none\"/></svg>AI Assist</button>",
+      "css": ".ds-assist{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:33px;padding:0 13px;border:0;border-radius:var(--radius-control,5px);cursor:pointer;white-space:nowrap;font:545 13px/1.4 var(--ui, \"Inter Variable\", Inter, system-ui, sans-serif);letter-spacing:-.006em;transition:color .14s,background-color .14s,border-color .14s,opacity .14s;background:var(--panel,#1b1d21);color:var(--text,#f2f4f7);border:1px solid var(--border,#42464f)}.ds-assist:not(:disabled):hover{background:var(--tint,#253a55);border-color:var(--accent,#85b9ff)}.ds-assist:focus-visible{outline:2px solid var(--accent,#85b9ff);outline-offset:2px;}.ds-assist:not(:disabled):active{filter:brightness(.93)}.ds-assist:disabled{opacity:.38;cursor:default}@media(prefers-reduced-motion:reduce){.ds-assist{transition:none}}"
+    },
+    {
+      "name": "Search media",
+      "kind": "input",
+      "refersTo": "search",
+      "description": "Filter the library by filename.",
+      "html": "<label class=\"ds-search\"><svg aria-hidden=\"true\" width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"11\" cy=\"11\" r=\"8\" vector-effect=\"non-scaling-stroke\"/><path d=\"m21 21-4.3-4.3\" vector-effect=\"non-scaling-stroke\"/></svg><input type=\"text\" aria-label=\"Search media\" placeholder=\"Search media\"/></label>",
+      "css": ".ds-search{display:flex;align-items:center;gap:7px;padding:0 10px;height:31px;max-width:230px;border-radius:5px;background:var(--input,#292c32);color:var(--muted,#9da4b0)}.ds-search input{min-width:0;flex:1;padding:0;border:0;background:transparent;caret-color:var(--accent,#85b9ff);color:var(--text,#f2f4f7);font:450 12px/1.4 var(--ui, \"Inter Variable\", Inter, system-ui, sans-serif);letter-spacing:-.006em}.ds-search input::placeholder{color:var(--muted,#9da4b0)}.ds-search:focus-within{outline:1px solid var(--accent,#85b9ff)}.ds-search input:focus-visible{outline:0}"
+    },
+    {
+      "name": "Inspector tabs",
+      "kind": "nav",
+      "refersTo": "inspector-tabs",
+      "description": "Show the properties available for the current video clip.",
+      "html": "<div class=\"ds-tabs\" role=\"tablist\" aria-label=\"Clip properties\"><button type=\"button\" role=\"tab\" aria-selected=\"true\">Video</button><button type=\"button\" role=\"tab\" aria-selected=\"false\">Audio</button><button type=\"button\" role=\"tab\" aria-selected=\"false\">Speed</button><button type=\"button\" role=\"tab\" aria-selected=\"false\">Color</button></div>",
+      "css": ".ds-tabs{display:flex;align-items:center;height:var(--head,47px);gap:23px;padding:0 9px 0 var(--pad,15px);background:var(--panel,#1b1d21);border-bottom:1px solid var(--stroke,#303339)}.ds-tabs button{height:100%;position:relative;cursor:pointer;border:0;padding:0;background:transparent;color:var(--muted,#9da4b0);font:520 13px/1.4 var(--ui, \"Inter Variable\", Inter, system-ui, sans-serif);letter-spacing:-.006em;transition:color .14s}.ds-tabs button:hover{color:var(--text,#f2f4f7)}.ds-tabs button:active{filter:brightness(.93)}.ds-tabs button:focus-visible{outline:2px solid var(--accent,#85b9ff);outline-offset:2px;}.ds-tabs button[aria-selected=\"true\"]{color:var(--accent,#85b9ff);font-weight:590}.ds-tabs button[aria-selected=\"true\"]::after{content:\"\";position:absolute;bottom:-1px;left:0;right:0;height:2px;border-radius:4px;background:var(--accent,#85b9ff)}@media(prefers-reduced-motion:reduce){.ds-tabs button{transition:none}}"
+    },
+    {
+      "name": "Duration",
+      "kind": "chip",
+      "refersTo": "duration-tag",
+      "description": "Keep a duration legible over changing footage.",
+      "html": "<span class=\"ds-tag\">00:06</span>",
+      "css": ".ds-tag{font:550 10px/1.4 var(--ui, \"Inter Variable\", Inter, system-ui, sans-serif);font-variant-numeric:tabular-nums;letter-spacing:-.006em;color:white;border-radius:3px;background:#090b0ed9;padding:1px 4px}"
+    },
+    {
+      "name": "Media poster",
+      "kind": "card",
+      "refersTo": "asset-poster",
+      "description": "Show the media icon until a frame is available. Hover or focus to reveal the add action.",
+      "html": "<div class=\"ds-media\"><button class=\"ds-open\" type=\"button\" aria-label=\"Preview Summit.mp4\"><span class=\"ds-poster\"><svg aria-hidden=\"true\" width=\"19\" height=\"19\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.55\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 8h18v12H3z\" vector-effect=\"non-scaling-stroke\"/><path d=\"M6 4h12\" vector-effect=\"non-scaling-stroke\"/><path d=\"M10 12l4 2-4 2z\" vector-effect=\"non-scaling-stroke\"/></svg><span class=\"ds-tag\">00:06</span></span><span class=\"ds-name\">Summit.mp4</span></button><button type=\"button\" class=\"ds-add\" aria-label=\"Add Summit.mp4 to timeline\"><svg aria-hidden=\"true\" width=\"15\" height=\"15\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 12h14\" vector-effect=\"non-scaling-stroke\"/><path d=\"M12 5v14\" vector-effect=\"non-scaling-stroke\"/></svg></button></div>",
+      "css": ".ds-tag{font:550 10px/1.4 var(--ui, \"Inter Variable\", Inter, system-ui, sans-serif);font-variant-numeric:tabular-nums;letter-spacing:-.006em;color:white;border-radius:3px;background:#090b0ed9;padding:1px 4px}.ds-media{position:relative;width:150px;max-width:100%}.ds-media button{border:0;padding:0}.ds-open{display:flex;flex-direction:column;align-items:stretch;gap:5px;width:100%;cursor:grab;background:transparent;text-align:left}.ds-open:active{cursor:grabbing;filter:brightness(.93)}.ds-poster{position:relative;display:flex;align-items:center;justify-content:center;border-radius:5px;aspect-ratio:16/9;background:var(--raised,#23262b);color:var(--muted,#9da4b0);overflow:hidden}.ds-poster .ds-tag{position:absolute;right:4px;bottom:4px}.ds-name{color:var(--sub,#c2c6ce);font:470 12px/1.35 var(--ui, \"Inter Variable\", Inter, system-ui, sans-serif);letter-spacing:-.012em;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.ds-media:hover .ds-name{color:var(--text,#f2f4f7)}.ds-add{position:absolute;right:5px;top:5px;width:21px;height:21px;border-radius:5px;color:#091627;background:var(--primary,#74adff);display:grid;place-items:center;opacity:0;transform:scale(.94);transition:opacity .15s,transform .15s;cursor:pointer}.ds-media:hover .ds-add,.ds-media:focus-within .ds-add{opacity:1;transform:scale(1)}.ds-add:hover{background:#acd2ff}.ds-add:active{filter:brightness(.93)}.ds-media button:focus-visible{outline:2px solid var(--accent,#85b9ff);outline-offset:2px;}@media(prefers-reduced-motion:reduce){.ds-add{transition:none}}"
+    },
+    {
+      "name": "Audio clip",
+      "kind": "custom",
+      "refersTo": "audio-clip",
+      "description": "Audio from the sample project with a label above its waveform.",
+      "html": "<button class=\"ds-clip\" type=\"button\"><span class=\"ds-label\"><svg aria-hidden=\"true\" width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"8\" cy=\"18\" r=\"4\" vector-effect=\"non-scaling-stroke\"/><path d=\"M12 18V2l7 4\" vector-effect=\"non-scaling-stroke\"/></svg>Altitude.mp3</span><svg class=\"ds-wave\" aria-hidden=\"true\" viewBox=\"0 0 216 28\" preserveAspectRatio=\"none\"><path stroke=\"currentColor\" stroke-width=\"1.36\" d=\"M0.7 11.1v5.9M2.5 9.1v9.8M4.3 8.9v10.2M6.1 9.5v9.1M7.9 8.2v11.6M9.7 8.5v11.0M11.5 8.3v11.3M13.3 8.2v11.5M15.1 7.7v12.6M16.9 7.3v13.5M18.7 8.1v11.9M20.5 7.4v13.3M22.3 7.5v13.1M24.1 6.5v14.9M25.9 7.9v12.2M27.7 6.7v14.6M29.5 7.5v12.9M31.3 4.9v18.2M33.1 5.1v17.9M34.9 4.9v18.1M36.7 5.7v16.6M38.5 5.7v16.6M40.3 5.9v16.3M42.1 5.6v16.9M43.9 7.3v13.3M45.7 6.5v15.0M47.5 5.0v18.0M49.3 6.4v15.3M51.1 5.7v16.7M52.9 7.7v12.6M54.7 6.1v15.7M56.5 7.6v12.8M58.3 5.7v16.6M60.1 5.7v16.5M61.9 4.4v19.1M63.7 5.4v17.2M65.5 5.9v16.2M67.3 6.1v15.8M69.1 5.3v17.5M70.9 6.1v15.9M72.7 4.8v18.3M74.5 5.3v17.3M76.3 5.3v17.3M78.1 3.8v20.3M79.9 6.5v14.9M81.7 6.7v14.6M83.5 7.8v12.5M85.3 4.8v18.4M87.1 7.0v13.9M88.9 5.5v17.0M90.7 7.2v13.6M92.5 4.6v18.9M94.3 4.7v18.6M96.1 6.0v16.0M97.9 7.0v14.0M99.7 6.0v15.9M101.5 6.3v15.4M103.3 6.0v15.9M105.1 6.4v15.1M106.9 7.3v13.4M108.7 4.2v19.6M110.5 5.6v16.7M112.3 6.3v15.5M114.1 7.3v13.4M115.9 5.5v17.0M117.7 8.6v10.8M119.5 7.1v13.8M121.3 8.0v11.9M123.1 5.7v16.5M124.9 4.5v19.0M126.7 5.5v17.1M128.5 4.7v18.6M130.3 7.1v13.9M132.1 5.8v16.3M133.9 7.6v12.8M135.7 6.2v15.5M137.5 7.6v12.8M139.3 4.6v18.9M141.1 5.6v16.8M142.9 5.9v16.2M144.7 6.1v15.7M146.5 6.0v16.1M148.3 7.7v12.6M150.1 7.2v13.6M151.9 6.2v15.6M153.7 5.1v17.8M155.5 4.8v18.4M157.3 5.3v17.5M159.1 6.0v16.0M160.9 8.5v11.0M162.7 5.1v17.7M164.5 6.0v15.9M166.3 5.6v16.7M168.1 6.2v15.7M169.9 4.1v19.8M171.7 6.2v15.6M173.5 6.7v14.5M175.3 7.2v13.6M177.1 5.3v17.4M178.9 5.5v17.0M180.7 6.1v15.9M182.5 7.3v13.4M184.3 7.2v13.7M186.1 6.6v14.8M187.9 7.8v12.4M189.7 8.0v12.0M191.5 8.4v11.2M193.3 8.7v10.7M195.1 9.5v9.0M196.9 8.8v10.3M198.7 8.7v10.7M200.5 9.6v8.9M202.3 10.0v7.9M204.1 11.1v5.8M205.9 11.1v5.8M207.7 11.9v4.2M209.5 12.7v2.6M211.3 13.4v1.2M213.1 13.5v1.0M214.9 13.5v1.0\"/></svg></button>",
+      "css": ".ds-clip{position:relative;display:block;width:216px;max-width:100%;height:48px;overflow:hidden;border-radius:4px;border:0;background:#194c45;color:#cef8ec;padding:0;cursor:grab}.ds-clip:hover{box-shadow:inset 0 0 0 1px #ffffff80}.ds-clip:focus-visible{outline:2px solid white;outline-offset:-2px}.ds-clip:active{box-shadow:inset 0 0 0 2px #bcdcff}.ds-label{position:absolute;top:0;left:0;display:flex;align-items:center;gap:5px;padding:0 9px;height:20px;font:515 11px/1.15 var(--ui, \"Inter Variable\", Inter, system-ui, sans-serif);letter-spacing:-.006em;white-space:nowrap}.ds-wave{position:absolute;left:0;bottom:2px;width:100%;height:calc(100% - 20px);color:#6bc7af;pointer-events:none}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Screening Room",
+    "overview": "ReFilm borrows the order of a record library. Each shot has a cover, a name and a duration. The same footage appears in the monitor and along the cut, so an editor can follow a shot by sight.\n\nThe workspace stays quiet around the picture. Small changes in tone separate tools, fields and panels. Blue identifies the current edit. The editor can call up assistance, compare a proposed change with the original and return to the same workspace.",
+    "keyCharacteristics": [
+      "Flat graphite panels around a dark picture area.",
+      "Compact type with stable digits for time and measurements.",
+      "Recognizable frames, waveforms and title strips at every stage of a cut.",
+      "A monochrome cut R and a common set of compact editing icons."
+    ],
+    "rules": [
+      {
+        "name": "The Selection Rule",
+        "body": "Keep a clip’s media type visible when selected. Draw a pale inset edge around the content and expose the trim handles.",
+        "section": "colors"
+      },
+      {
+        "name": "The Timecode Rule",
+        "body": "Use fixed-width digits for changing values so the surrounding controls stay still during playback and scrubbing.",
+        "section": "typography"
+      },
+      {
+        "name": "The Overlay Rule",
+        "body": "Reserve broad shadows for surfaces that cover other controls. Keep docked panels flat.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do use the same source frames in the media library and timeline.",
+      "Do keep changing time values aligned and readable while the cut plays.",
+      "Do show the state of a proposed edit with a label and a visible action."
+    ],
+    "donts": [
+      "Don't give optional assistance a permanent column in the editing workspace.",
+      "Don't use sparkles, wands or mascots to identify AI tools.",
+      "Don't hide a selected clip’s frames or waveform behind a solid highlight."
+    ]
+  }
+}

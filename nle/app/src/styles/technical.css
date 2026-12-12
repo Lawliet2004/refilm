@@ -1,0 +1,189 @@
+/* Lumetri Scopes Panel */
+.rf-scopes-panel {
+  display: flex;
+  flex-direction: column;
+}
+.rf-scopes-stage {
+  flex: 1;
+  min-height: 0;
+  padding: 8px;
+  background: var(--surface-0);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.rf-scopes-canvas {
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+}
+
+/* Hardware Drivers, Export & First-Run Modals */
+.rf-driver-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.rf-driver-grid--3 {
+  grid-template-columns: 1.5fr 1fr 1fr;
+}
+.rf-driver-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.rf-driver-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.rf-toolchain-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+}
+.rf-tc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rf-encoder-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.rf-enc-pill {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+}
+.rf-enc-pill.is-hw {
+  background: rgba(76, 175, 122, 0.14);
+  border-color: rgba(76, 175, 122, 0.42);
+  color: #7ee2ab;
+}
+.rf-enc-pill.is-sw {
+  background: var(--surface-3);
+  color: var(--text-primary);
+}
+.rf-enc-pill.is-unverified {
+  opacity: 0.45;
+}
+.rf-input--sm {
+  width: 74px;
+  text-align: right;
+  font-family: var(--font-mono);
+}
+.technical {
+  overflow-x: hidden;
+}
+.mix-channel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-bottom: 1px solid var(--stroke);
+  padding: 14px var(--pad);
+}
+.mix-channel:first-child {
+  padding-top: 5px;
+}
+.mix-channel:last-child {
+  border-bottom: none;
+}
+.mix-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mix-head .rf-icon-btn,
+.eq-switch {
+  font-size: 11px;
+  background: var(--input);
+  height: 23px;
+  border-radius: 5px;
+  gap: 3px;
+  min-width: 23px;
+  color: var(--sub);
+  font-weight: 580;
+}
+.eq-switch {
+  padding: 0 4px 0 7px;
+}
+.mix-head h3 {
+  min-width: 25px;
+}
+.meter {
+  background: var(--input);
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.meter i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--mint);
+  transform-origin: left;
+  transition: transform 60ms linear;
+}
+.stereo {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  height: 15px;
+}
+.mix-fader {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.mix-fader span:first-child {
+  width: 36px;
+}
+.mix-fader span:last-child {
+  font: 10px var(--mono);
+  width: 53px;
+  text-align: right;
+}
+.mix-fader input[type="range"] {
+  height: 16px;
+}
+.mix-fader input[type="range"]::-webkit-slider-thumb {
+  height: 10px;
+  width: 10px;
+  margin-top: -3px;
+}
+.mix-channel .ghost-button {
+  height: 24px;
+  font-size: 12px;
+}
+.rf-scopes-panel {
+  height: 100%;
+  min-height: 220px;
+}
+.rf-scopes-panel .segments {
+  flex: none;
+  margin: 2px var(--pad) 8px;
+}
+.rf-scopes-stage {
+  background: var(--input);
+  padding: 8px;
+}
+.rf-scopes-canvas {
+  border: 0;
+  border-radius: 6px;
+}

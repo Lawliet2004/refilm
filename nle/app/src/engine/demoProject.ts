@@ -1,15 +1,14 @@
-import {
-  AgentLock,
+import type {
   Clip,
-  Collaborator,
   ColorGrade,
   MediaAsset,
   Project,
-  TimelineComment,
-  TranscriptSegment,
+  ProjectSettings,
+  TextStyle,
+  Track,
+  TrackKind,
   Transform,
 } from "../types";
-
 export const DEFAULT_TRANSFORM: Transform = {
   x: 0,
   y: 0,
@@ -17,13 +16,13 @@ export const DEFAULT_TRANSFORM: Transform = {
   scale_y: 1,
   rotation_deg: 0,
   opacity: 1,
-  anchor_x: 0.5,
-  anchor_y: 0.5,
+  anchor_x: 0,
+  anchor_y: 0,
 };
 
 export const DEFAULT_COLOR: ColorGrade = {
   exposure: 0,
-  contrast: 0,
+  contrast: 1,
   saturation: 1,
   temperature: 0,
   tint: 0,
@@ -38,7 +37,9 @@ export const DEFAULT_COLOR: ColorGrade = {
   lut_strength: 1,
 };
 
-export function createDefaultClip(partial: Partial<Clip> & { id: string; asset_id: string; name: string }): Clip {
+export function createDefaultClip(
+  partial: Partial<Clip> & { id: string; asset_id: string; name: string },
+): Clip {
   return {
     timeline_start_us: 0,
     source_in_us: 0,
@@ -61,507 +62,154 @@ export function createDefaultClip(partial: Partial<Clip> & { id: string; asset_i
   };
 }
 
-export function createDemoAssets(): MediaAsset[] {
-  return [
-    {
-      id: "asset-intro",
-      name: "A001_C014_Studio_Intro.mov",
-      path: "/media/footage/A001_C014_Studio_Intro.mov",
-      proxy_path: "/media/proxies/A001_C014_720p.mov",
-      kind: "video",
-      duration_us: 14_000_000,
-      width: 3840,
-      height: 2160,
-      fps: 30,
-      has_audio: true,
-      sample_rate: 48000,
-      ai_tags: ["transcribed", "faces"],
-      tags: ["A-Roll", "4K", "Interview"],
-      proxy_status: "ready",
-      swatch_color: "#4A6994",
-    },
-    {
-      id: "asset-broll-desk",
-      name: "B003_C008_Desk_Overhead.mov",
-      path: "/media/footage/B003_C008_Desk_Overhead.mov",
-      proxy_path: "/media/proxies/B003_C008_720p.mov",
-      kind: "video",
-      duration_us: 11_000_000,
-      width: 3840,
-      height: 2160,
-      fps: 60,
-      has_audio: false,
-      sample_rate: 48000,
-      ai_tags: ["scene_split"],
-      tags: ["B-Roll", "60fps", "Product"],
-      proxy_status: "ready",
-      swatch_color: "#526F8C",
-    },
-    {
-      id: "asset-demo-ui",
-      name: "SCR_019_Timeline_Walkthrough.mp4",
-      path: "/media/footage/SCR_019_Timeline_Walkthrough.mp4",
-      proxy_path: null,
-      kind: "video",
-      duration_us: 16_000_000,
-      width: 1920,
-      height: 1080,
-      fps: 30,
-      has_audio: true,
-      sample_rate: 48000,
-      ai_tags: ["transcribed", "scene_split"],
-      tags: ["Screen", "Demo"],
-      proxy_status: "none",
-      swatch_color: "#56688A",
-    },
-    {
-      id: "asset-outro",
-      name: "A002_C004_Closing_Take2.mov",
-      path: "/media/footage/A002_C004_Closing_Take2.mov",
-      proxy_path: "/media/proxies/A002_C004_720p.mov",
-      kind: "video",
-      duration_us: 10_000_000,
-      width: 3840,
-      height: 2160,
-      fps: 30,
-      has_audio: true,
-      sample_rate: 48000,
-      ai_tags: ["transcribed", "faces"],
-      tags: ["A-Roll", "Outro"],
-      proxy_status: "ready",
-      swatch_color: "#4D6C8A",
-    },
-    {
-      id: "asset-music",
-      name: "Ambient_Pulse_118bpm_Master.wav",
-      path: "/media/audio/Ambient_Pulse_118bpm_Master.wav",
-      proxy_path: null,
-      kind: "audio",
-      duration_us: 45_000_000,
-      width: 0,
-      height: 0,
-      fps: 0,
-      has_audio: true,
-      sample_rate: 48000,
-      ai_tags: [],
-      tags: ["Music", "Bed", "118bpm"],
-      swatch_color: "#3A7A6A",
-    },
-    {
-      id: "asset-sfx-whoosh",
-      name: "SFX_Subtle_Air_Transition.wav",
-      path: "/media/audio/SFX_Subtle_Air_Transition.wav",
-      proxy_path: null,
-      kind: "audio",
-      duration_us: 2_000_000,
-      width: 0,
-      height: 0,
-      fps: 0,
-      has_audio: true,
-      sample_rate: 48000,
-      ai_tags: [],
-      tags: ["SFX", "Transition"],
-      swatch_color: "#438775",
-    },
-    {
-      id: "asset-missing",
-      name: "C009_Archival_Drone_Shot.mov",
-      path: "/Volumes/SSD_02/raw/C009_Archival_Drone_Shot.mov",
-      proxy_path: null,
-      kind: "video",
-      duration_us: 9_000_000,
-      width: 3840,
-      height: 2160,
-      fps: 24,
-      has_audio: false,
-      sample_rate: 48000,
-      tags: ["B-Roll", "Offline"],
-      missing: true,
-      swatch_color: "#7A4C52",
-    },
-  ];
-}
-
-export function createDemoProject(): Project {
-  const assets = createDemoAssets();
+export const SECOND = 1_000_000;
+export const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
+export const endOf = (c: Clip) => c.timeline_start_us + c.duration_us;
+export const trackEnd = (t: Track) => t.clips.reduce((end, c) => Math.max(end, endOf(c)), 0);
+export const duration = (p?: Project | null) =>
+  p?.tracks.reduce((end, t) => Math.max(end, trackEnd(t)), 0) ?? 0;
+export const formatSeconds = (us: number) => {
+  const t = Math.round(Math.max(0, us) / SECOND);
+  return [Math.floor(t / 3600), Math.floor(t / 60) % 60, t % 60]
+    .slice(t >= 3600 ? 0 : 1)
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+};
+export const id = (prefix: string) =>
+  prefix + "-" + (globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2));
+export const clipAt = (track: Track, us: number) =>
+  track.clips.find((c) => c.timeline_start_us <= us && endOf(c) > us);
+export const titleStyle = (caption = false): TextStyle => ({
+  font_size: caption ? 44 : 84,
+  color: "#ffffff",
+  bg_color: "#101014",
+  bg_opacity: caption ? 0.68 : 0,
+  stroke_width: caption ? 1.5 : 0,
+  align: "center",
+  position_y: caption ? 0.84 : 0.5,
+});
+function track(kind: TrackKind, name: string): Track {
   return {
-    schema_version: 2,
-    id: "proj-refilm-launch",
-    name: "Launch_Film_v04_Cut",
-    settings: {
-      width: 1920,
-      height: 1080,
-      fps: 30,
-      sample_rate: 48000,
-    },
-    assets,
-    tracks: [
-      {
-        id: "t-v2",
-        name: "V2",
-        kind: "video",
-        muted: false,
-        solo: false,
-        locked: false,
-        visible: true,
-        targeted: false,
-        sync_lock: true,
-        gain: 1,
-        pan: 0,
-        height_preset: "normal",
-        clips: [
-          createDefaultClip({
-            id: "c-broll-1",
-            asset_id: "asset-broll-desk",
-            name: "B003_Desk_Overhead",
-            timeline_start_us: 7_500_000,
-            source_in_us: 1_200_000,
-            duration_us: 5_200_000,
-            speed: 0.8,
-            category: "video",
-            transition_in_us: 400_000,
-            transition_out_us: 400_000,
-            effects: [{ id: "fx-1", kind: "Film Grain", enabled: true, params: { amount: 0.18 } }],
-          }),
-        ],
-      },
-      {
-        id: "t-v1",
-        name: "V1",
-        kind: "video",
-        muted: false,
-        solo: false,
-        locked: false,
-        visible: true,
-        targeted: true,
-        sync_lock: true,
-        gain: 1,
-        pan: 0,
-        height_preset: "normal",
-        clips: [
-          createDefaultClip({
-            id: "c-intro-v",
-            asset_id: "asset-intro",
-            name: "A001_Studio_Intro",
-            timeline_start_us: 0,
-            source_in_us: 0,
-            duration_us: 11_000_000,
-            linked_clip_id: "c-intro-a",
-            category: "video",
-            keyframes: {
-              opacity: [
-                { time_us: 0, value: 0, easing: "ease_out" },
-                { time_us: 600_000, value: 1, easing: "linear" },
-              ],
-            },
-          }),
-          createDefaultClip({
-            id: "c-demo-v",
-            asset_id: "asset-demo-ui",
-            name: "SCR_Timeline_Walkthrough",
-            timeline_start_us: 11_000_000,
-            source_in_us: 500_000,
-            duration_us: 12_500_000,
-            linked_clip_id: "c-demo-a",
-            category: "video",
-            effects: [{ id: "fx-2", kind: "Sharpen", enabled: true, params: { strength: 0.25 } }],
-          }),
-          createDefaultClip({
-            id: "c-outro-v",
-            asset_id: "asset-outro",
-            name: "A002_Closing_Take2",
-            timeline_start_us: 23_500_000,
-            source_in_us: 0,
-            duration_us: 8_500_000,
-            linked_clip_id: "c-outro-a",
-            category: "video",
-          }),
-        ],
-      },
-      {
-        id: "t-s1",
-        name: "S1",
-        kind: "subtitle",
-        muted: false,
-        solo: false,
-        locked: false,
-        visible: true,
-        targeted: false,
-        sync_lock: true,
-        gain: 1,
-        pan: 0,
-        height_preset: "compact",
-        clips: [
-          createDefaultClip({
-            id: "c-title-1",
-            asset_id: "title-lower-third",
-            name: "Title: ReFilm Studio",
-            timeline_start_us: 1_000_000,
-            duration_us: 4_000_000,
-            category: "title",
-            text: "ReFilm Studio — Human + Agent NLE",
-          }),
-        ],
-      },
-      {
-        id: "t-a1",
-        name: "A1",
-        kind: "audio",
-        muted: false,
-        solo: false,
-        locked: false,
-        visible: true,
-        targeted: true,
-        sync_lock: true,
-        gain: 1,
-        pan: 0,
-        height_preset: "normal",
-        clips: [
-          createDefaultClip({
-            id: "c-intro-a",
-            asset_id: "asset-intro",
-            name: "A001_Studio_Intro (DX)",
-            timeline_start_us: 0,
-            source_in_us: 0,
-            duration_us: 11_000_000,
-            linked_clip_id: "c-intro-v",
-            category: "audio",
-            audio: { gain: 1, pan: 0, muted: false, fade_in_us: 250_000, fade_out_us: 0 },
-          }),
-          createDefaultClip({
-            id: "c-demo-a",
-            asset_id: "asset-demo-ui",
-            name: "SCR_Walkthrough (DX)",
-            timeline_start_us: 11_000_000,
-            source_in_us: 500_000,
-            duration_us: 12_500_000,
-            linked_clip_id: "c-demo-v",
-            category: "audio",
-            audio: { gain: 0.95, pan: 0, muted: false, fade_in_us: 0, fade_out_us: 0 },
-          }),
-          createDefaultClip({
-            id: "c-outro-a",
-            asset_id: "asset-outro",
-            name: "A002_Closing (DX)",
-            timeline_start_us: 23_500_000,
-            source_in_us: 0,
-            duration_us: 8_500_000,
-            linked_clip_id: "c-outro-v",
-            category: "audio",
-            audio: { gain: 1, pan: 0, muted: false, fade_in_us: 0, fade_out_us: 600_000 },
-          }),
-        ],
-      },
-      {
-        id: "t-a2",
-        name: "A2",
-        kind: "audio",
-        muted: false,
-        solo: false,
-        locked: false,
-        visible: true,
-        targeted: false,
-        sync_lock: false,
-        gain: 0.42,
-        pan: 0,
-        height_preset: "normal",
-        clips: [
-          createDefaultClip({
-            id: "c-music-1",
-            asset_id: "asset-music",
-            name: "Ambient_Pulse_118bpm",
-            timeline_start_us: 0,
-            source_in_us: 0,
-            duration_us: 32_000_000,
-            category: "audio",
-            audio: { gain: 0.35, pan: 0, muted: false, fade_in_us: 1_500_000, fade_out_us: 2_200_000 },
-          }),
-        ],
-      },
-    ],
-    markers: [
-      { id: "m-1", time_us: 0, label: "Intro Hook", color: "#6C7CFF" },
-      { id: "m-2", time_us: 11_000_000, label: "Demo Beat", color: "#34C77B" },
-      { id: "m-3", time_us: 23_500_000, label: "CTA / Outro", color: "#E5A04B" },
-    ],
-    playhead_us: 6_400_000,
-    in_point_us: 2_000_000,
-    out_point_us: 22_000_000,
-    use_proxies: true,
-    selected_clip_ids: ["c-intro-v"],
-    revision: 1,
+    id: name.toLowerCase(),
+    name,
+    kind,
+    locked: false,
+    muted: false,
+    solo: false,
+    visible: true,
+    sync_lock: true,
+    targeted: true,
+    gain: 1,
+    pan: 0,
+    clips: [],
+  };
+}
+export function emptyProject(name = "Untitled project", settings?: ProjectSettings): Project {
+  return {
+    id: id("project"),
+    name,
+    schema_version: 3,
+    settings: settings ?? { width: 1920, height: 1080, fps: 24, sample_rate: 48000 },
+    assets: [],
+    tracks: [track("video", "V1"), track("subtitle", "T1"), track("audio", "A1"), track("audio", "A2")],
+    playhead_us: 0,
+    selected_clip_ids: [],
+    revision: 0,
+    markers: [],
+    transcripts: [],
+    use_proxies: false,
   };
 }
 
-export function createDemoCollaborators(): Collaborator[] {
-  return [
-    {
-      id: "user-human-1",
-      name: "You (Lead Editor)",
-      kind: "human",
-      initials: "AR",
-      color: "#6C7CFF",
-      status: "idle",
-      permission: "direct",
-      connected: true,
-      playhead_us: 6_400_000,
-    },
-    {
-      id: "agent-antigravity",
-      name: "Antigravity",
-      kind: "agent",
-      provider: "antigravity",
-      initials: "AG",
-      color: "#E5A04B",
-      status: "idle",
-      permission: "propose",
-      connected: true,
-      playhead_us: 14_200_000,
-      cursor_track_id: "t-v1",
-      status_detail: "MCP connected · Proposal mode",
-    },
-    {
-      id: "agent-claude",
-      name: "Claude Code",
-      kind: "agent",
-      provider: "claude_code",
-      initials: "CC",
-      color: "#E5A04B",
-      status: "reading",
-      permission: "read_only",
-      connected: true,
-      playhead_us: 21_500_000,
-      cursor_track_id: "t-a1",
-      status_detail: "Indexing transcript & audio peaks",
-    },
-  ];
-}
+// Short, graded excerpts and a locally composed score are bundled for offline use.
+const samples = [
+  ["Ridgeline", 6],
+  ["Switchbacks", 6],
+  ["Summit", 6],
+  ["Glacier", 4],
+  ["Falls", 3.5],
+  ["Afterglow", 7],
+  ["Clouds", 8],
+  ["Valley", 7],
+  ["Altitude", 28],
+  ["Wind", 9],
+  ["Cascade", 5],
+] as const;
 
-export function createDemoLocks(): AgentLock[] {
-  return [
-    {
-      id: "lock-intro",
-      scope: "range",
-      start_us: 0,
-      end_us: 5_000_000,
-      owner_name: "You",
-      reason: "Don't touch my intro hook",
-    },
-  ];
+export function sampleName(asset: MediaAsset): string | undefined {
+  return samples.find(([name]) => asset.id === "reel-" + name)?.[0];
 }
-
-export function createDemoComments(): TimelineComment[] {
-  return [
-    {
-      id: "cmt-1",
-      time_us: 14_600_000,
-      author_name: "Claude Code",
-      author_kind: "agent",
-      text: "Audio peaks at -2.4 dB here during the walkthrough transition. Recommend -3 dB ducking on A2.",
-      severity: "flag",
-      resolved: false,
-      timestamp_ms: Date.now() - 180_000,
-      replies: [],
-    },
-    {
-      id: "cmt-2",
-      time_us: 8_200_000,
-      end_us: 10_800_000,
-      author_name: "You",
-      author_kind: "human",
-      text: "Keep the overhead B-roll pacing snappy before cutting back to A-roll.",
-      severity: "note",
-      resolved: false,
-      timestamp_ms: Date.now() - 420_000,
-      replies: [
-        {
-          id: "rep-1",
-          author_name: "Antigravity",
-          author_kind: "agent",
-          text: "Noted — I'll preserve the 0.8x ramp on V2 when tightening pauses.",
-          timestamp_ms: Date.now() - 300_000,
-        },
-      ],
-    },
-  ];
-}
-
-export function createDemoTranscript(): TranscriptSegment[] {
-  return [
-    {
-      id: "seg-1",
-      clip_id: "c-intro-v",
-      speaker: "Host",
-      start_us: 400_000,
-      end_us: 4_800_000,
-      text: "Welcome back. Today we're cutting a full launch film together with live AI agents on the timeline.",
-    },
-    {
-      id: "seg-2",
-      clip_id: "c-intro-v",
-      speaker: "Host",
-      start_us: 4_900_000,
-      end_us: 6_800_000,
-      text: "Um, so like, let me pause for a second and grab the B-roll.",
-      has_filler: true,
-    },
-    {
-      id: "seg-3",
-      clip_id: "c-intro-v",
-      speaker: "Host",
-      start_us: 7_000_000,
-      end_us: 10_900_000,
-      text: "Every edit goes through the same command bus, so nothing happens behind your back.",
-    },
-    {
-      id: "seg-4",
-      clip_id: "c-demo-v",
-      speaker: "Host",
-      start_us: 11_200_000,
-      end_us: 16_500_000,
-      text: "Notice how agent edits show up as amber ghost proposals. You can A/B compare or accept hunk by hunk.",
-    },
-    {
-      id: "seg-5",
-      clip_id: "c-demo-v",
-      speaker: "Host",
-      start_us: 16_800_000,
-      end_us: 18_700_000,
-      text: "Uh, yeah, basically that's— uh— super fast when you're in a deadline crunch.",
-      has_filler: true,
-    },
-    {
-      id: "seg-6",
-      clip_id: "c-demo-v",
-      speaker: "Host",
-      start_us: 19_000_000,
-      end_us: 23_200_000,
-      text: "Lock your intro range, let the agent draft captions and tighten pauses while you color grade.",
-    },
-    {
-      id: "seg-7",
-      clip_id: "c-outro-v",
-      speaker: "Host",
-      start_us: 23_800_000,
-      end_us: 31_200_000,
-      text: "Drop your footage, connect Claude Code, Codex, or Antigravity over MCP, and ship twice as fast.",
-    },
-  ];
-}
-
-/** Deterministic synthetic waveform generator for browser mode / instant placeholder */
-export function generateSyntheticWaveform(seedStr: string, buckets = 240): number[] {
-  let h = 2166136261;
-  for (let i = 0; i < seedStr.length; i++) {
-    h ^= seedStr.charCodeAt(i);
-    h = Math.imul(h, 16777619);
+export function createDemoProject(): Project {
+  const p = emptyProject("Alpine Escape");
+  p.id = "alpine-escape";
+  p.assets = samples.map(([name, seconds], i) => {
+    const video = i < 8,
+      filename = name + (video ? ".mp4" : ".mp3");
+    return {
+      id: "reel-" + name,
+      name: filename,
+      path: "/reel/" + filename,
+      kind: video ? "video" : "audio",
+      width: video ? 1280 : 0,
+      height: video ? 720 : 0,
+      fps: video ? 24 : 0,
+      has_audio: !video,
+      sample_rate: video ? 0 : 44100,
+      duration_us: seconds * SECOND,
+      codec: video ? "h264" : "mp3",
+      audio_channels: video ? 0 : 2,
+    };
+  });
+  const [video, titles, music, ambience] = p.tracks;
+  function put(t: Track, index: number, at: number, len: number, gain = 1) {
+    const a = p.assets[index];
+    const c = createDefaultClip({
+      id: "cut-" + t.id + "-" + index + "-" + at,
+      asset_id: a.id,
+      name: a.name,
+      category: t.kind === "audio" ? "audio" : "video",
+      timeline_start_us: at * SECOND,
+      duration_us: len * SECOND,
+    });
+    c.audio.gain = gain;
+    t.clips.push(c);
+    return c;
   }
-  const out: number[] = [];
-  for (let i = 0; i < buckets; i++) {
-    h = Math.imul(h ^ (i * 374761393), 668265263);
-    const r = ((h >>> 0) % 1000) / 1000;
-    const envelope = 0.25 + 0.55 * Math.abs(Math.sin(i * 0.14 + (h & 7))) * (0.4 + 0.6 * r);
-    out.push(Math.min(0.98, Math.max(0.06, envelope)));
+  let start = 0;
+  [4.5, 4, 5.5, 4, 3.5, 6.5].forEach((len, i) => {
+    put(video, i, start, len);
+    start += len;
+  });
+  function title(text: string, at: number, len: number) {
+    const fade = { kind: "cross_dissolve" as const, duration_us: 400000 };
+    titles.clips.push(
+      createDefaultClip({
+        id: "type-" + at,
+        asset_id: "title",
+        category: "title",
+        name: text,
+        text,
+        timeline_start_us: at * SECOND,
+        duration_us: len * SECOND,
+        text_style: titleStyle(),
+        transition_in: fade,
+        transition_out: fade,
+      }),
+    );
   }
-  return out;
+  title("Alpine Escape", 0.5, 3.5);
+  title("Above the clouds", 14.25, 3.5);
+  title("Dolomites, Italy", 23, 4);
+  put(music, 8, 0, 28, 0.83);
+  put(ambience, 9, 0, 6.25, 0.48);
+  put(ambience, 9, 9, 8.5, 0.5);
+  put(ambience, 10, 17.5, 5, 0.38);
+  put(ambience, 9, 22.5, 5.5, 0.4);
+  for (const c of ambience.clips) {
+    c.audio.fade_in_us = 500000;
+    c.audio.fade_out_us = 750000;
+  }
+  p.selected_clip_ids = [video.clips[2].id];
+  p.playhead_us = 10_916_667;
+  return p;
 }

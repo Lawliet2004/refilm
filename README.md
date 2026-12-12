@@ -79,8 +79,8 @@ ReFilm provides two tightly aligned layers in one repository:
 │       └──────────┬───────────┘          │   └──────────────────────────────────────────┘
 │                  ▼                      │
 │   Tauri v2 + React 19 Desktop UI        │
-│   (60fps Canvas Timeline, WebGL Monitor,│
-│    Lumetri Scopes, Proposal Agent Dock) │
+│   (Canvas Timeline, Program Monitor,    │
+│    Color Scopes, On-demand AI Assist)   │
 └─────────────────────────────────────────┘
 ```
 
@@ -92,7 +92,7 @@ ReFilm provides two tightly aligned layers in one repository:
 - **Microsecond Timeline & Command Bus (`refilm-core`)**: Rational/microsecond time model (`TimeUs`), multi-track video/audio/subtitle timelines, atomic commands (`add_clip`, `split_clip`, `move_clip`, `trim_clip`, `remove_clip` with ripple, `set_clip_speed`, `update_transform`, `update_color`, `update_audio`, `set_keyframe`, `batch`), actor attribution (`Gui`, `Cli`, `AiAgent`), undo/redo stack, and named safety checkpoints.
 - **GPU Compositor & Media Engine (`refilm-engine`)**: `wgpu` NV12 WGSL shader compositor (`composite.wgsl`), hardware-accelerated FFmpeg decoder with LRU frame cache, real-time `cpal` audio playback, luma/RGB video scopes, waveform peak & thumbnail strip caching, proxy generation, and MP4 export.
 - **Live IPC, CLI & Native MCP (`refilm-ipc`, `refilm-cli`, `refilm-mcp`)**: Connect terminal scripts and AI agents directly to the running desktop GUI over `/tmp/refilm.sock` (or run `refilm` headlessly on `.refilm` project files).
-- **Pro-Grade NLE Desktop Frontend (`nle/app/`)**: Neutral dark color-accurate UI (`dockview`, Radix UI, Framer Motion, Zustand), virtualized 60fps HTML5 Canvas timeline, WebGL Program Monitor, Lumetri Color & Scopes panels, Audio Mixer, Captions, and Proposal-First Agent Dock distinguishing human focus (`#6C7CFF`) from AI agent proposals (`#E5A04B`).
+- **ReFilm Studio editor** (`nle/app/`) combines an editable multitrack timeline, a source and program monitor, clip transforms, audio mixing, color scopes, captions and export. **AI Assist** opens on demand. It supports local quick edits, optional shot planning and preview before approval.
 
 ### ReFilm Agentic Pipeline (`src/cutvoke/refilm/`, `remotion/`, `resources/luts/`)
 - **Compact 25-Tool MCP Surface + Progressive Discovery**: Reduces token overhead with 24 high-level ReFilm tools + `media_import`, plus `list_operations` and `describe_operation` to inspect every underlying timeline command on demand.
@@ -210,21 +210,9 @@ npm run build    # Production bundle
 
 ### 2. ReFilm Studio Desktop NLE (Rust + Tauri + React 19)
 
-```bash
-# Build all Rust workspace crates (core, engine, ipc, cli, mcp, bench)
-cd nle
-cargo build --release --workspace
+From the repository root, run `./nle/studio` to launch. It builds the editor on first use. Run `./nle/studio --build` after source changes, `./nle/studio --dev` for desktop development or `./nle/studio --web` for the local browser version.
 
-# Run the desktop frontend in browser preview mode
-cd app
-npm install
-npm run dev
-
-# Or launch the full native Tauri v2 desktop app (connects to Rust GPU engine)
-npm run tauri dev
-```
-
-See [nle/README.md](nle/README.md) and [nle/app/README.md](nle/app/README.md) for Linux system library dependencies, architecture details, and keyboard shortcuts.
+See [Linux setup](nle/README.md) and the [editor guide](nle/app/README.md) for shortcuts, AI Assist and export.
 
 ---
 
@@ -284,7 +272,9 @@ ReFilm ships with ready-to-use MCP configuration files for both backends (full s
 }
 ```
 
-The native `refilm-mcp` binary connects over Unix socket IPC (`/tmp/refilm.sock`, configurable via `REFILM_IPC_SOCKET`) to the running Tauri desktop app so edits appear live in the GUI and remain undoable with `Ctrl+Z`.
+Open **AI Assist → Connect apps** in the running desktop editor for the absolute command and configuration for each app. The native stdio bridge uses `/tmp/refilm.sock` by default. Set `REFILM_IPC_SOCKET` for both programs to use a different local socket.
+
+By default, connected edits wait for review. An approved batch can be undone with **Ctrl Z**. Only the editor can enable **Automatic edits**. See the [native editing workflow](nle/antigravity/SKILL.md).
 
 ---
 
@@ -306,13 +296,13 @@ The native `refilm-mcp` binary connects over Unix socket IPC (`/tmp/refilm.sock`
 
 | Tool | Purpose |
 | :--- | :--- |
-| `get_timeline_state` | Inspect project settings, media bin, tracks, clips, keyframes, markers, playhead, and selection |
-| `capture_viewport` | Render and return the GPU-composited PNG frame at a target timecode (or current playhead) |
-| `import_media` | Probe and import local video, audio, or image assets into the live Media Bin |
-| `dispatch_edit` | Execute any atomic Command Bus edit (`add_clip`, `split_clip`, `move_clip`, `trim_clip`, `remove_clip`, `set_clip_speed`, `update_transform`, `update_color`, `update_audio`, `set_keyframe`, `add_marker`, `set_playhead`, `set_selection`, `batch`) |
-| `create_checkpoint` / `restore_checkpoint` | Save and restore named timeline snapshots around multi-step AI edits |
-| `undo` / `redo` | Step backward or forward on the shared human + agent undo stack |
-| `export_video` | Export the live timeline to MP4 with configurable CRF and preset |
+| `get_timeline_state` | Read a compact page, check a revision or request specific clips, transcript rows or the full project |
+| `capture_viewport` | Inspect a composited PNG at a timecode or the current playhead |
+| `import_media` | Propose importing a local file and optionally inserting it on a track |
+| `dispatch_edit` | Submit a command or batch against the current project ID and revision |
+| `create_checkpoint` / `restore_checkpoint` | Save a named snapshot. Restoring requires automatic mode |
+| `undo` / `redo` | Move through shared edit history in automatic mode |
+| `export_video` | Write a new MP4 in automatic mode |
 
 ---
 

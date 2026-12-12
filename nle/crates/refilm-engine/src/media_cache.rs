@@ -1,9 +1,14 @@
+use crate::toolchain::{toolchain, Toolchain};
 use base64::Engine;
 use refilm_core::{us_to_secs, TimeUs};
 use serde::{Deserialize, Serialize};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
-use std::process::{Command, Stdio};
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use std::process::Stdio;
 use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WaveformData {
@@ -17,10 +22,11 @@ pub struct ThumbnailStrip {
     pub frames: Vec<String>,
 }
 
-/// Caches downsampled audio waveform peaks and thumbnail strips per asset path.
+/// Disk-backed & memory-cached downsampled audio waveform peaks and thumbnail strips per asset.
 pub struct MediaCache {
     waveforms: Mutex<HashMap<(String, usize), Vec<f32>>>,
     thumbnails: Mutex<HashMap<(String, usize), Vec<String>>>,
+    cache_dir: PathBuf,
 }
 
 impl Default for MediaCache {
@@ -29,12 +35,41 @@ impl Default for MediaCache {
     }
 }
 
+fn asset_cache_key(path: &str, suffix: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    path.hash(&mut hasher);
+    if let Ok(meta) = std::fs::metadata(path) {
+        meta.len().hash(&mut hasher);
+        if let Ok(mt) = meta.modified() {
+            if let Ok(dur) = mt.duration_since(UNIX_EPOCH) {
+                dur.as_secs().hash(&mut hasher);
+            }
+        }
+    }
+    format!("{:016x}_{suffix}.json", hasher.finish())
+}
+
 impl MediaCache {
     pub fn new() -> Self {
         Self {
             waveforms: Mutex::new(HashMap::new()),
             thumbnails: Mutex::new(HashMap::new()),
+            cache_dir: Toolchain::media_cache_dir(),
         }
+    }
+
+    pub fn cache_disk_bytes(&self) -> u64 {
+        let mut total = 0u64;
+        for dir in [&self.cache_dir, &Toolchain::proxy_dir()] {
+            if let Ok(entries) = std::fs::read_dir(dir) {
+                for entry in entries.flatten() {
+                    if let Ok(m) = entry.metadata() {
+                        total += m.len();
+                    }
+                }
+            }
+        }
+        total
     }
 
     /// Extract normalized [0.0..1.0] peak amplitudes across `buckets` evenly spaced slices.
@@ -47,8 +82,23 @@ impl MediaCache {
             }
         }
 
-        // Decode mono 8kHz float32 PCM — tiny & super fast (~20ms for a 1-minute clip)
-        let output = Command::new("ffmpeg")
+        let disk_path = self
+            .cache_dir
+            .join(asset_cache_key(path, &format!("wf_{buckets}")));
+        if let Ok(raw) = std::fs::read_to_string(&disk_path) {
+            if let Ok(peaks) = serde_json::from_str::<Vec<f32>>(&raw) {
+                if peaks.len() == buckets {
+                    if let Ok(mut g) = self.waveforms.lock() {
+                        g.insert(key, peaks.clone());
+                    }
+                    return Ok(peaks);
+                }
+            }
+        }
+
+        // Decode mono 8kHz float32 PCM via Shotcut/system FFmpeg
+        let output = toolchain()
+            .ffmpeg_command()
             .args([
                 "-v", "error", "-nostdin", "-i", path, "-vn", "-ac", "1", "-ar", "8000", "-f",
                 "f32le", "pipe:1",
@@ -84,6 +134,9 @@ impl MediaCache {
             }
         }
 
+        if let Ok(serialized) = serde_json::to_string(&peaks) {
+            let _ = std::fs::write(&disk_path, serialized);
+        }
         if let Ok(mut g) = self.waveforms.lock() {
             g.insert(key, peaks.clone());
         }
@@ -105,6 +158,20 @@ impl MediaCache {
             }
         }
 
+        let disk_path = self
+            .cache_dir
+            .join(asset_cache_key(path, &format!("th_{count}")));
+        if let Ok(raw) = std::fs::read_to_string(&disk_path) {
+            if let Ok(frames) = serde_json::from_str::<Vec<String>>(&raw) {
+                if !frames.is_empty() {
+                    if let Ok(mut g) = self.thumbnails.lock() {
+                        g.insert(key, frames.clone());
+                    }
+                    return Ok(frames);
+                }
+            }
+        }
+
         let dur_s = us_to_secs(duration_us).max(0.1);
         let mut frames = Vec::with_capacity(count);
         for i in 0..count {
@@ -113,7 +180,8 @@ impl MediaCache {
             } else {
                 (i as f64 / count as f64) * dur_s
             };
-            let output = Command::new("ffmpeg")
+            let output = toolchain()
+                .ffmpeg_command()
                 .args([
                     "-v",
                     "error",
@@ -145,6 +213,11 @@ impl MediaCache {
             }
         }
 
+        if !frames.is_empty() {
+            if let Ok(serialized) = serde_json::to_string(&frames) {
+                let _ = std::fs::write(&disk_path, serialized);
+            }
+        }
         if let Ok(mut g) = self.thumbnails.lock() {
             g.insert(key, frames.clone());
         }

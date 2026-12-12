@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaybackTick {
+    #[serde(default)]
+    pub project_id: String,
     pub time_us: TimeUs,
     pub playing: bool,
     pub rate: f64,
@@ -45,7 +47,8 @@ struct ControlState {
     viewport_w: u32,
     viewport_h: u32,
     dirty_render: bool,
-    project: Project,
+    project: Arc<Project>,
+    duration_us: TimeUs,
     last_anchor_instant: Instant,
     last_anchor_time_us: TimeUs,
     dropped_frames: u64,
@@ -84,7 +87,8 @@ impl PlaybackController {
                 viewport_w: 1280,
                 viewport_h: 720,
                 dirty_render: true,
-                project: initial_project,
+                duration_us: initial_project.duration_us(),
+                project: Arc::new(initial_project),
                 last_anchor_instant: Instant::now(),
                 last_anchor_time_us: 0,
                 dropped_frames: 0,
@@ -134,7 +138,8 @@ impl PlaybackController {
         let (lock, cvar) = &*self.state;
         let mut g = lock.lock().unwrap();
         let playhead_changed = !g.playing && g.time_us != project.playhead_us;
-        g.project = project.clone();
+        g.duration_us = project.duration_us();
+        g.project = Arc::new(project.clone());
         if playhead_changed {
             g.time_us = project.playhead_us;
             g.last_anchor_time_us = project.playhead_us;
@@ -177,6 +182,24 @@ impl PlaybackController {
 
     pub fn set_master_gain(&self, gain: f32) {
         self.audio.set_master_gain(gain);
+    }
+
+    pub fn audio(&self) -> &Arc<AudioEngine> {
+        &self.audio
+    }
+
+    pub fn compositor(&self) -> &Arc<Compositor> {
+        &self.compositor
+    }
+
+    pub fn switch_audio_device(
+        &self,
+        device_name: Option<&str>,
+        sample_rate: Option<u32>,
+        buffer_frames: u32,
+    ) -> (Option<String>, u32, u32, bool) {
+        self.audio
+            .switch_device(device_name, sample_rate, buffer_frames)
     }
 
     pub fn play(&self) {
@@ -290,6 +313,7 @@ impl PlaybackController {
     pub fn stats(&self) -> PlaybackStats {
         let g = self.state.0.lock().unwrap();
         let tick = PlaybackTick {
+            project_id: g.project.id.clone(),
             time_us: self.current_clock_locked(&g),
             playing: g.playing,
             rate: g.rate,
@@ -304,7 +328,7 @@ impl PlaybackController {
         PlaybackStats {
             tick,
             decoder: self.compositor.decoder().metrics(),
-            gpu_adapter: self.compositor.adapter_name().map(str::to_string),
+            gpu_adapter: self.compositor.adapter_name(),
             audio_device_active: self.audio.is_device_available(),
         }
     }
@@ -353,7 +377,17 @@ fn playback_loop(
     let mut last_rendered_frame_idx: Option<i64> = None;
 
     while !stop.load(Ordering::Relaxed) {
-        let (playing, rate, target_time_us, proj, render_w, render_h, quality_div, loop_en, fps_target) = {
+        let (
+            playing,
+            rate,
+            target_time_us,
+            proj,
+            render_w,
+            render_h,
+            quality_div,
+            loop_en,
+            fps_target,
+        ) = {
             let (lock, cvar) = &*state;
             let mut g = lock.lock().unwrap();
 
@@ -379,7 +413,7 @@ fn playback_loop(
             };
 
             // Handle loop In/Out and end-of-timeline bounds
-            let tl_dur = g.project.duration_us();
+            let tl_dur = g.duration_us;
             let loop_in = g.project.in_point_us.unwrap_or(0);
             let loop_out = g.project.out_point_us.unwrap_or(tl_dur);
 
@@ -401,7 +435,7 @@ fn playback_loop(
                     g.playing = false;
                     g.rate = 0.0;
                     audio.set_playing(false);
-                } else if g.rate > 0.0 && tl_dur > 0 && cur_us >= tl_dur + US_PER_SEC / 2 {
+                } else if g.rate > 0.0 && tl_dur > 0 && cur_us >= tl_dur {
                     cur_us = tl_dur;
                     g.playing = false;
                     g.rate = 0.0;
@@ -414,11 +448,14 @@ fn playback_loop(
 
             // Quality resolution divider: Premiere uses Full / 1/2 / 1/4 / 1/8 of sequence resolution,
             // capped sensibly for preview viewport.
-            let seq_w = g.project.settings.width.max(320);
-            let seq_h = g.project.settings.height.max(180);
+            let seq_w = f64::from(g.project.settings.width.max(2));
+            let seq_h = f64::from(g.project.settings.height.max(2));
             let div = g.quality_divisor.max(1);
-            let rw = ((seq_w / div) & !1).clamp(160, 1920);
-            let rh = ((seq_h / div) & !1).clamp(90, 1080);
+            let scale = (1.0 / f64::from(div))
+                .min(1920.0 / seq_w)
+                .min(1080.0 / seq_h);
+            let rw = (((seq_w * scale * 0.5).round() as u32) * 2).max(2);
+            let rh = (((seq_h * scale * 0.5).round() as u32) * 2).max(2);
 
             (
                 g.playing,
@@ -435,7 +472,8 @@ fn playback_loop(
 
         let frame_dur = Duration::from_secs_f64(1.0 / fps_target);
         let frame_start = Instant::now();
-        let cur_frame_idx = ((target_time_us as f64 / US_PER_SEC as f64) * fps_target).floor() as i64;
+        let cur_frame_idx =
+            ((target_time_us as f64 / US_PER_SEC as f64) * fps_target).floor() as i64;
 
         // Detect skipped frames during forward 1x playback
         if playing && (rate - 1.0).abs() < 0.05 {
@@ -452,7 +490,20 @@ fn playback_loop(
             last_rendered_frame_idx = None;
         }
 
-        let render_res = compositor.render_frame(&proj, target_time_us, render_w, render_h);
+        let end = state.0.lock().unwrap().duration_us;
+        let sample_us = if target_time_us == end {
+            (end - 1).max(0)
+        } else {
+            target_time_us
+        };
+        let render_res = compositor.render_frame(&proj, sample_us, render_w, render_h);
+        // Never publish a late decode after a seek, project swap, or draft switch.
+        {
+            let g = state.0.lock().unwrap();
+            if !Arc::ptr_eq(&proj, &g.project) || g.dirty_render && g.time_us != target_time_us {
+                continue;
+            }
+        }
         let render_ms = frame_start.elapsed().as_secs_f32() * 1000.0;
 
         if let Ok(rgba) = render_res {
@@ -486,6 +537,7 @@ fn playback_loop(
 
             if let Some(cb) = &on_tick {
                 let tick = PlaybackTick {
+                    project_id: proj.id.clone(),
                     time_us: target_time_us,
                     playing,
                     rate,

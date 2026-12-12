@@ -1,388 +1,592 @@
-import React, { useState } from "react";
 import {
-  AlertTriangle,
-  AudioLines,
+  AudioWave,
+  CaptionBox,
+  Effects,
+  Grade,
+  Letter,
+  MediaBin as BinIcon,
+  Transition,
+  VideoTrack,
+} from "../ui/StudioIcons";
+import * as Context from "@radix-ui/react-context-menu";
+import {
+  Ellipsis,
+  FileMusic,
   Film,
-  Grid2x2,
-  Image as ImageIcon,
-  Layers,
+  FolderInput,
+  FolderPlus,
+  Image,
+  LayoutGrid,
   List,
+  Play,
   Plus,
-  RefreshCw,
+  Link2 as Relink,
   Search,
-  Sparkles,
-  Type,
+  SlidersHorizontal,
+  SlidersVertical,
+  Trash2,
   Upload,
-  Wand2,
+  X,
+  type LucideIcon,
 } from "lucide-react";
-import { useStudioStore } from "../../store/useStudioStore";
-import { MediaAsset, formatSmpteTimecode } from "../../types";
-import { Button, IconButton } from "../ui/Button";
+import { useMemo, useState, type DragEvent } from "react";
+import { isTauriRuntime } from "../../engine/commandBus";
+import { DEFAULT_COLOR, formatSeconds, SECOND, titleStyle } from "../../engine/demoProject";
+import {
+  findSelectedClip,
+  patch,
+  studio,
+  useStudioStore as useStudio,
+  type LibraryTab,
+} from "../../store/useStudioStore";
+import type { ColorGrade, MediaAsset, TransitionKind } from "../../types";
+import { IconButton } from "../ui/Button";
+import { Menu, type MenuItem } from "../ui/Controls";
+import { Thumb, Wave } from "../ui/Media";
+import { AudioMixerPanel } from "./AudioMixerPanel";
+import { addText, CaptionsPanel } from "./CaptionsPanel";
+import { LumetriScopesPanel } from "./LumetriScopesPanel";
 
-type BinTab = "media" | "effects" | "transitions" | "titles" | "audio" | "stock";
-
-const EFFECTS_LIBRARY = [
-  { id: "fx-grain", name: "35mm Film Grain", category: "Stylize" },
-  { id: "fx-sharpen", name: "Unsharp Mask", category: "Sharpen" },
-  { id: "fx-glow", name: "Halation Bloom", category: "Optical" },
-  { id: "fx-blur", name: "Gaussian Blur", category: "Blur" },
-  { id: "fx-denoise", name: "Voice Isolation", category: "Audio" },
-  { id: "fx-comp", name: "Broadcast Compressor", category: "Audio" },
+const tabs: [LibraryTab, LucideIcon][] = [
+  ["Media", BinIcon],
+  ["Audio", AudioWave],
+  ["Text", Letter],
+  ["Captions", CaptionBox],
+  ["Transitions", Transition],
+  ["Effects", Effects],
+  ["Filters", Grade],
 ];
+const desktop = isTauriRuntime();
+const mediaNames = { video: "Video", audio: "Audio", image: "Images" };
+const kindIcons = { video: VideoTrack, audio: FileMusic, image: Image };
+export const mediaDragType = "application/x-refilm-asset";
 
-const TRANSITIONS_LIBRARY = [
-  { id: "tr-dissolve", name: "Cross Dissolve", dur: "0.4s" },
-  { id: "tr-dip", name: "Dip to Black", dur: "0.6s" },
-  { id: "tr-whip", name: "Quick Whip Pan", dur: "0.25s" },
-  { id: "tr-luma", name: "Luma Ink Reveal", dur: "0.5s" },
-];
-
-const TITLES_LIBRARY = [
-  { id: "ti-lower", name: "Minimal Lower Third", text: "Speaker Name — Lead Designer" },
-  { id: "ti-chapter", name: "Chapter Slate", text: "01 · Collaborative Editing" },
-  { id: "ti-caption", name: "Clean Subtitle", text: "Edited together with AI agents." },
-  { id: "ti-callout", name: "UI Callout Pill", text: "MCP Command Bus" },
-];
-
-const STOCK_LIBRARY = [
-  { id: "st-studio", name: "Studio_Keylight_Bokeh_4K.mov", dur: "00:00:12:00", tag: "4K" },
-  { id: "st-type", name: "Mechanical_Keyboard_Macro.mov", dur: "00:00:08:00", tag: "60fps" },
-  { id: "st-room", name: "Room_Tone_Clean_48k.wav", dur: "00:00:30:00", tag: "Audio" },
-];
-
-export const ProjectBinPanel: React.FC = () => {
-  const project = useStudioStore((s) => s.project);
-  const playheadUs = useStudioStore((s) => s.playheadUs);
-  const proxyBusyAssetId = useStudioStore((s) => s.proxyBusyAssetId);
-  const importMedia = useStudioStore((s) => s.importMedia);
-  const generateProxy = useStudioStore((s) => s.generateProxy);
-  const relinkAsset = useStudioStore((s) => s.relinkAsset);
-  const openInSource = useStudioStore((s) => s.openInSource);
-  const dispatch = useStudioStore((s) => s.dispatch);
-  const pushToast = useStudioStore((s) => s.pushToast);
-
-  const [tab, setTab] = useState<BinTab>("media");
-  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
-  const [query, setQuery] = useState("");
-  const [tagFilter, setTagFilter] = useState<string>("All");
-  const [hoverScrub, setHoverScrub] = useState<{ id: string; frac: number } | null>(null);
-
-  if (!project) return null;
-  const fps = project.settings.fps ?? 30;
-  const selectedClipId = project.selected_clip_ids[0];
-
-  const assets = project.assets.filter((a) => {
-    if (tab === "audio" && a.kind !== "audio") return false;
-    if (query && !a.name.toLowerCase().includes(query.toLowerCase())) return false;
-    if (tagFilter !== "All") {
-      if (tagFilter === "Offline") return Boolean(a.missing);
-      if (!(a.tags ?? []).includes(tagFilter)) return false;
-    }
-    return true;
-  });
-
-  const addAssetToTimeline = (asset: MediaAsset) => {
-    if (asset.missing) {
-      relinkAsset(asset.id);
-      return;
-    }
-    const desiredKind = asset.kind === "audio" ? "audio" : "video";
-    const track =
-      project.tracks.find((t) => t.kind === desiredKind && t.targeted && !t.locked) ??
-      project.tracks.find((t) => t.kind === desiredKind && !t.locked) ??
-      project.tracks[0];
-    if (!track) return;
-    dispatch({
-      type: "add_clip",
-      track_id: track.id,
-      asset_id: asset.id,
-      name: asset.name,
-      timeline_start_us: playheadUs,
-      duration_us: Math.min(asset.duration_us || 5_000_000, 10_000_000),
-    });
-  };
-
+function Rail({ tab }: { tab: LibraryTab }) {
   return (
-    <div className="rf-panel rf-bin-panel">
-      {/* Bin Category Tabs */}
-      <div className="rf-bin-tabs" role="tablist" aria-label="Media Bin Categories">
-        {(
-          [
-            ["media", "Media"],
-            ["effects", "Effects"],
-            ["transitions", "Transitions"],
-            ["titles", "Titles"],
-            ["audio", "Audio"],
-            ["stock", "Stock"],
-          ] as const
-        ).map(([id, label]) => (
+    <nav aria-label="Editing tools" className="library-rail">
+      {tabs.map(([name, Icon]) => (
+        <button
+          key={name}
+          aria-pressed={tab === name}
+          className={"library-tab" + (tab === name ? " selected" : "")}
+          onClick={() => studio().setTab(name)}
+        >
+          <Icon size={21} />
+          {name}
+        </button>
+      ))}
+    </nav>
+  );
+}
+function contextItems(asset: MediaAsset): MenuItem[] {
+  const s = studio();
+  return [
+    { label: "Preview source", icon: Play, disabled: asset.offline, run: () => s.openInSource(asset.id) },
+    { label: "Append to timeline", icon: Plus, disabled: asset.offline, run: () => s.insert(asset) },
+    {
+      label: "Insert at playhead",
+      icon: FolderInput,
+      disabled: asset.offline,
+      run: () => s.insert(asset, { at: s.playheadUs, ripple: true }),
+    },
+    ...(desktop && asset.kind === "video"
+      ? [{ label: "Generate proxy", icon: Film, run: () => s.generateProxy(asset.id) }]
+      : []),
+    ...(desktop && asset.has_audio
+      ? [{ label: "Transcribe locally", icon: CaptionBox, run: () => s.transcribeAsset(asset.id) }]
+      : []),
+    null,
+    { label: "Relink file", icon: Relink, run: () => s.relinkAsset(asset.id) },
+    {
+      label: "Remove from project",
+      icon: Trash2,
+      danger: true,
+      run: () => patch({ dialog: "deleteMedia", removingAsset: asset.id }),
+    },
+  ];
+}
+function AssetCard({ asset: a, list }: { asset: MediaAsset; list: boolean }) {
+  const [skim, setSkim] = useState<number | null>(null);
+  const active = useStudio((s) => s.sourceAssetId === a.id);
+  const Icon = kindIcons[a.kind];
+  function drag(e: DragEvent) {
+    e.dataTransfer.setData(mediaDragType, a.id);
+    e.dataTransfer.effectAllowed = "copy";
+  }
+  return (
+    <Context.Root>
+      <Context.Trigger asChild>
+        <div
+          className={"asset" + (active ? " active" : "")}
+          draggable={!a.offline}
+          onDragStart={drag}
+          onDoubleClick={() => !a.offline && studio().insert(a)}
+        >
           <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className={`rf-bin-tab ${tab === id ? "is-active" : ""}`}
-            onClick={() => setTab(id)}
+            className="asset-open"
+            aria-label={"Preview " + a.name}
+            onClick={() =>
+              a.offline ? studio().relinkAsset(a.id) : studio().openInSource(active ? null : a.id)
+            }
           >
-            {label}
+            <span
+              className="poster"
+              onPointerMove={(e) => {
+                if (e.pointerType === "mouse" && a.kind === "video") {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setSkim((e.clientX - r.x) / r.width);
+                }
+              }}
+              onPointerLeave={() => setSkim(null)}
+            >
+              <Thumb asset={a} position={skim ?? (a.id === "reel-Summit" ? 0.42 : 0.27)} />
+              {a.offline ? (
+                <span className="time-tag">Relink</span>
+              ) : (
+                <>
+                  {(a.kind !== "video" || list) && <Icon size={14} className="media-glyph" />}
+                  {!list && a.kind !== "image" && (
+                    <span className="time-tag">{formatSeconds(a.duration_us)}</span>
+                  )}
+                  {skim !== null && <span className="skim" style={{ left: skim * 100 + "%" }} />}
+                </>
+              )}
+            </span>
+            <span className="asset-info">
+              <span className="asset-name" title={a.name}>
+                {a.name}
+              </span>
+              {list && (
+                <small>
+                  {mediaNames[a.kind]} ·{" "}
+                  {a.kind === "audio" ? a.sample_rate / 1000 + " kHz" : a.width + "×" + a.height} ·{" "}
+                  {formatSeconds(a.duration_us)}
+                </small>
+              )}
+            </span>
           </button>
-        ))}
+          {list ? (
+            <Menu className="icon" label={"Options for " + a.name} items={contextItems(a)}>
+              <Ellipsis size={16} />
+            </Menu>
+          ) : (
+            !a.offline && (
+              <button
+                className="quick-add"
+                aria-label={"Add " + a.name + " to timeline"}
+                title="Append to timeline"
+                onClick={() => studio().insert(a)}
+              >
+                <Plus size={15} />
+              </button>
+            )
+          )}
+        </div>
+      </Context.Trigger>
+      <Context.Portal>
+        <Context.Content className="rf-menu" collisionPadding={8}>
+          {contextItems(a).map((it, i) =>
+            it ? (
+              <Context.Item
+                className={"rf-menu-item" + (it.danger ? " is-danger" : "")}
+                disabled={it.disabled}
+                key={it.label}
+                onSelect={it.run}
+              >
+                {it.icon && <it.icon size={15} />}
+                {it.label}
+              </Context.Item>
+            ) : (
+              <Context.Separator className="rf-menu-sep" key={i} />
+            ),
+          )}
+        </Context.Content>
+      </Context.Portal>
+    </Context.Root>
+  );
+}
+function MediaBin() {
+  const assets = useStudio((s) => s.project!.assets);
+  const importing = useStudio((s) => s.importing);
+  const [query, search] = useState("");
+  const [kind, filter] = useState("all");
+  const [list, setList] = useState(false);
+  const [sortName, setSortName] = useState(false);
+  const filtered = useMemo(() => {
+    const matches = assets.filter(
+      (a) => (kind === "all" || a.kind === kind) && a.name.toLowerCase().includes(query.trim().toLowerCase()),
+    );
+    if (sortName) matches.sort((a, b) => a.name.localeCompare(b.name));
+    return matches;
+  }, [assets, kind, query, sortName]);
+  const filters = [
+    ["all", "All media"],
+    ["video", "Video"],
+    ["audio", "Audio"],
+    ["image", "Images"],
+  ];
+  return (
+    <>
+      <div className="library-head">
+        <h2>Project media</h2>
+        <button className="import-btn" onClick={() => studio().importMedia()} disabled={importing}>
+          <Plus size={16} strokeWidth={2} />
+          {importing ? "Importing…" : "Import"}
+        </button>
       </div>
-
-      {/* Search & View Bar */}
-      <div className="rf-bin-toolbar">
-        <div className="rf-search-box">
-          <Search size={13} strokeWidth={1.5} className="rf-muted-icon" />
+      <div className="search-row">
+        <label className="search-box">
+          <Search size={15} />
           <input
-            className="rf-search-input"
-            placeholder={`Search ${tab}...`}
+            placeholder="Search media"
+            aria-label="Search media"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => search(e.target.value)}
           />
-        </div>
-        {(tab === "media" || tab === "audio") && (
-          <>
-            <IconButton
-              label={viewMode === "grid" ? "Switch to List View" : "Switch to Grid View"}
-              size="xs"
-              onClick={() => setViewMode(viewMode === "grid" ? "list" : "grid")}
-            >
-              {viewMode === "grid" ? <List size={14} /> : <Grid2x2 size={14} />}
-            </IconButton>
-            <IconButton label="Import Media" shortcut="Cmd+I" size="xs" variant="surface" onClick={() => importMedia()}>
-              <Upload size={13} />
-            </IconButton>
-          </>
-        )}
-      </div>
-
-      {/* Tag Filters */}
-      {tab === "media" && (
-        <div className="rf-tag-strip">
-          {["All", "A-Roll", "B-Roll", "Screen", "Offline"].map((t) => (
-            <button
-              key={t}
-              type="button"
-              className={`rf-tag-pill ${tagFilter === t ? "is-active" : ""}`}
-              onClick={() => setTagFilter(t)}
-            >
-              {t}
+          {query && (
+            <button className="icon" aria-label="Clear search" onClick={() => search("")}>
+              <X size={13} />
             </button>
-          ))}
-        </div>
-      )}
-
-      {/* Bin Body */}
-      <div className="rf-bin-scroll">
-        {(tab === "media" || tab === "audio") && (
-          <div className={viewMode === "grid" ? "rf-media-grid" : "rf-media-list"}>
-            {assets.map((asset) => {
-              const isHover = hoverScrub?.id === asset.id;
-              const scrubUs = isHover ? Math.round(hoverScrub.frac * asset.duration_us) : asset.duration_us;
-              return (
-                <div
-                  key={asset.id}
-                  className={`rf-media-card ${viewMode === "list" ? "is-list" : ""} ${asset.missing ? "is-missing" : ""}`}
-                  draggable={!asset.missing}
-                  onDragStart={(e) => {
-                    e.dataTransfer.setData("application/x-refilm-asset", JSON.stringify(asset));
+          )}
+        </label>
+        <Menu
+          label="Filter and sort media"
+          className={"icon" + (kind !== "all" || sortName ? " selected" : "")}
+          align="end"
+          items={[
+            ...filters.map(([id, name]) => ({ label: name, active: kind === id, run: () => filter(id) })),
+            null,
+            { label: "Sort by name", active: sortName, run: () => setSortName((s) => !s) },
+            null,
+            { label: "Import folder", icon: FolderPlus, run: () => studio().importFolder() },
+          ]}
+        >
+          <SlidersHorizontal size={16} />
+        </Menu>
+        <IconButton label={list ? "Grid view" : "List view"} active={list} onClick={() => setList(!list)}>
+          {list ? <List size={18} /> : <LayoutGrid size={16} />}
+        </IconButton>
+      </div>
+      <div className={"assets scroll " + (list ? "list" : "grid")}>
+        {filtered.map((a) => (
+          <AssetCard key={a.id} asset={a} list={list} />
+        ))}
+        {!filtered.length && (
+          <div className="empty">
+            {assets.length ? (
+              <>
+                <Search />
+                <b>No matching media</b>
+                <button
+                  className="secondary"
+                  onClick={() => {
+                    search("");
+                    filter("all");
                   }}
-                  onDoubleClick={() => openInSource(asset.id)}
                 >
-                  <div
-                    className="rf-media-thumb"
-                    style={{
-                      background: asset.missing
-                        ? "rgba(229, 92, 101, 0.14)"
-                        : `linear-gradient(135deg, ${asset.swatch_color ?? "#3A4E6E"}55, #141619)`,
-                    }}
-                    onMouseMove={(e) => {
-                      if (asset.kind !== "video" || asset.missing) return;
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                      setHoverScrub({ id: asset.id, frac });
-                    }}
-                    onMouseLeave={() => setHoverScrub(null)}
-                  >
-                    <span className="rf-media-kind-icon">
-                      {asset.missing ? (
-                        <AlertTriangle size={16} className="rf-err-icon" />
-                      ) : asset.kind === "audio" ? (
-                        <AudioLines size={16} />
-                      ) : asset.kind === "image" ? (
-                        <ImageIcon size={16} />
-                      ) : (
-                        <Film size={16} />
-                      )}
-                    </span>
-
-                    {/* Hover-scrub playhead line */}
-                    {isHover && (
-                      <span className="rf-thumb-scrub-line" style={{ left: `${hoverScrub.frac * 100}%` }} />
-                    )}
-
-                    <span className="rf-media-dur">{formatSmpteTimecode(scrubUs, fps)}</span>
-
-                    {asset.proxy_path && !asset.missing && (
-                      <span className="rf-proxy-pill" title="720p Proxy Ready">
-                        PX
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="rf-media-info">
-                    <div className="rf-media-name" title={asset.name}>
-                      {asset.name}
-                    </div>
-                    <div className="rf-media-sub">
-                      {asset.missing ? (
-                        <Button variant="danger" size="xs" onClick={() => relinkAsset(asset.id)}>
-                          <RefreshCw size={11} /> Relink Media
-                        </Button>
-                      ) : (
-                        <>
-                          <div className="rf-ai-badges">
-                            {(asset.ai_tags ?? []).map((tag) => (
-                              <span key={tag} className="rf-ai-badge" title={`Auto-tagged by AI: ${tag}`}>
-                                <Sparkles size={9} />
-                                {tag === "transcribed" ? "CC" : tag === "scene_split" ? "Scenes" : "Faces"}
-                              </span>
-                            ))}
-                          </div>
-                          <div className="rf-media-actions">
-                            {asset.kind === "video" && !asset.proxy_path && (
-                              <IconButton
-                                label="Generate 720p Proxy"
-                                size="xs"
-                                disabled={proxyBusyAssetId === asset.id}
-                                onClick={() => generateProxy(asset.id)}
-                              >
-                                <Layers size={12} />
-                              </IconButton>
-                            )}
-                            <IconButton
-                              label="Insert at Playhead"
-                              size="xs"
-                              onClick={() => addAssetToTimeline(asset)}
-                            >
-                              <Plus size={12} />
-                            </IconButton>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-            {assets.length === 0 && (
-              <div className="rf-empty-inline">No media matches your filter.</div>
+                  Clear filters
+                </button>
+              </>
+            ) : (
+              <>
+                <Upload />
+                <b>Drop your footage here</b>
+                <p>Choose videos, photos or audio files to get started.</p>
+                <button className="secondary" onClick={() => studio().importMedia()}>
+                  Choose files
+                </button>
+              </>
             )}
           </div>
         )}
-
-        {tab === "effects" && (
-          <div className="rf-lib-list">
-            {EFFECTS_LIBRARY.filter((e) => e.name.toLowerCase().includes(query.toLowerCase())).map((fx) => (
-              <div key={fx.id} className="rf-lib-row">
-                <Wand2 size={13} className="rf-muted-icon" />
-                <div className="rf-lib-text">
-                  <span>{fx.name}</span>
-                  <span className="rf-muted-text">{fx.category}</span>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  disabled={!selectedClipId}
-                  disabledReason="Select a clip on the timeline first"
-                  onClick={() => selectedClipId && dispatch({ type: "add_effect", clip_id: selectedClipId, kind: fx.name })}
-                >
-                  Apply
-                </Button>
-              </div>
+      </div>
+    </>
+  );
+}
+function AudioLibrary() {
+  const assets = useStudio((s) => s.project!.assets);
+  return (
+    <>
+      <div className="library-head">
+        <h2>Audio</h2>
+        <button className="import-btn" onClick={() => studio().importMedia()}>
+          <Plus size={15} />
+          Import
+        </button>
+      </div>
+      <div className="catalog scroll">
+        <button className="secondary" onClick={() => studio().setTab("Mixer")}>
+          <SlidersVertical size={16} />
+          Audio mixer
+        </button>
+        <h3>Project audio</h3>
+        {assets
+          .filter((a) => a.has_audio)
+          .map((a) => (
+            <div
+              key={a.id}
+              className="audio-item"
+              draggable
+              onDragStart={(e) => e.dataTransfer.setData(mediaDragType, a.id)}
+            >
+              <button onClick={() => studio().openInSource(a.id)}>
+                <Play size={15} />
+                <span>{a.name}</span>
+                <small>{formatSeconds(a.duration_us)}</small>
+                <Wave asset={a} />
+              </button>
+              <IconButton
+                label={"Add audio from " + a.name}
+                onClick={() => {
+                  const track = studio().project?.tracks.find((t) => t.kind === "audio" && !t.locked);
+                  if (track) void studio().insert(a, { track: track.id });
+                  else studio().error("No available audio track", "Add or unlock an audio track first.");
+                }}
+              >
+                <Plus size={16} />
+              </IconButton>
+            </div>
+          ))}
+        {!assets.some((a) => a.has_audio) && <p>Import music, narration or a video with sound.</p>}
+      </div>
+    </>
+  );
+}
+const transitions: [TransitionKind, string][] = [
+  ["cross_dissolve", "Dissolve"],
+  ["dip_to_black", "Dip to black"],
+  ["dip_to_white", "Dip to white"],
+  ["wipe_left", "Wipe left"],
+  ["wipe_right", "Wipe right"],
+  ["wipe_up", "Wipe up"],
+  ["wipe_down", "Wipe down"],
+  ["push_left", "Push left"],
+  ["zoom", "Zoom"],
+];
+export const looks: Record<string, Partial<ColorGrade>> = {
+  Original: {},
+  Cinema: { temperature: 0.16, contrast: 1.28, saturation: 0.84, vignette: 0.3 },
+  Alpine: { temperature: -0.28, saturation: 1.14, contrast: 1.15 },
+  Dusk: { tint: 0.31, temperature: 0.23, contrast: 1.1, saturation: 1.32 },
+  Mono: { saturation: 0, contrast: 1.24 },
+  Sunrise: { temperature: 0.57, exposure: 0.16, saturation: 1.12 },
+  Muted: { contrast: 0.8, saturation: 0.6 },
+  Noir: { contrast: 1.52, saturation: 0, vignette: 0.68 },
+};
+function Catalog({ tab }: { tab: LibraryTab }) {
+  const p = useStudio((s) => s.project!);
+  const clip = findSelectedClip(p);
+  const selected = p.assets.find((a) => a.id === clip?.asset_id && a.kind !== "audio");
+  const a = selected ?? p.assets.find((a) => a.kind !== "audio");
+  const [edge, setEdge] = useState("in");
+  const [time, seconds] = useState(0.5);
+  const apply = (data: Record<string, unknown>, title: string) => {
+    if (!clip || !selected) {
+      studio().error("Select a video or photo", "Click a visual clip in the timeline first.");
+      return;
+    }
+    void studio().dispatch({ ...data, clip_id: clip.id }, { label: title });
+  };
+  return (
+    <>
+      <div className="library-head">
+        <h2>{tab}</h2>
+      </div>
+      <div className="catalog scroll">
+        {tab === "Text" ? (
+          <>
+            <button className="secondary" onClick={() => addText("Your title")}>
+              <Plus size={16} />
+              Add text
+            </button>
+            <h3>Text styles</h3>
+            {["Title", "Subtitle", "Lower third", "Chapter", "End credit"].map((label, i) => (
+              <button
+                key={label}
+                className={"type-preset type-" + i}
+                onClick={() =>
+                  addText(label, false, {
+                    ...titleStyle(),
+                    font_size: [94, 58, 48, 72, 52][i],
+                    position_y: [0.5, 0.63, 0.8, 0.45, 0.5][i],
+                    bg_opacity: i === 2 ? 0.7 : 0,
+                    align: i === 2 ? "left" : "center",
+                  })
+                }
+              >
+                {label}
+              </button>
             ))}
-          </div>
-        )}
-
-        {tab === "transitions" && (
-          <div className="rf-lib-list">
-            {TRANSITIONS_LIBRARY.map((tr) => (
-              <div key={tr.id} className="rf-lib-row">
-                <Layers size={13} className="rf-muted-icon" />
-                <div className="rf-lib-text">
-                  <span>{tr.name}</span>
-                  <span className="rf-mono-val">{tr.dur}</span>
+          </>
+        ) : (
+          <>
+            <p>{selected ? "Apply to " + clip?.name : "Select a video or image on the timeline."}</p>
+            {tab === "Transitions" && (
+              <>
+                <div className="segments">
+                  {["in", "out"].map((e) => (
+                    <button key={e} className={e === edge ? "selected" : ""} onClick={() => setEdge(e)}>
+                      Fade {e}
+                    </button>
+                  ))}
                 </div>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => pushToast({ kind: "info", title: `Applied ${tr.name}`, detail: "Added to active cut point." })}
+                <label className="line">
+                  Duration
+                  <select value={time} onChange={(e) => seconds(+e.target.value)}>
+                    {[0.25, 0.5, 1, 1.5, 2].map((t) => (
+                      <option value={t} key={t}>
+                        {t} s
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="tiles">
+                  {transitions.map(([kind, label]) => (
+                    <button
+                      key={kind}
+                      className={
+                        clip?.[edge === "in" ? "transition_in" : "transition_out"]?.kind === kind
+                          ? "selected"
+                          : ""
+                      }
+                      onClick={() =>
+                        apply(
+                          {
+                            type: "set_clip_transition",
+                            edge,
+                            transition: {
+                              kind,
+                              duration_us: Math.min((clip?.duration_us ?? SECOND) / 2, time * SECOND),
+                            },
+                          },
+                          label,
+                        )
+                      }
+                    >
+                      <span className={"effect-thumb " + kind}>
+                        {a && <Thumb asset={a} />}
+                        <i />
+                      </span>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  className="secondary"
+                  onClick={() =>
+                    apply({ type: "set_clip_transition", edge, transition: null }, "Removed transition")
+                  }
                 >
-                  Add
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {tab === "titles" && (
-          <div className="rf-lib-list">
-            {TITLES_LIBRARY.map((ti) => (
-              <div key={ti.id} className="rf-lib-row">
-                <Type size={13} className="rf-muted-icon" />
-                <div className="rf-lib-text">
-                  <span>{ti.name}</span>
-                  <span className="rf-muted-text">{ti.text}</span>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => {
-                    const s1 = project.tracks.find((t) => t.kind === "subtitle") ?? project.tracks[0];
-                    if (s1) {
-                      dispatch({
-                        type: "add_clip",
-                        track_id: s1.id,
-                        asset_id: ti.id,
-                        name: ti.name,
-                        category: "title",
-                        timeline_start_us: playheadUs,
-                        duration_us: 3_500_000,
-                        text: ti.text,
-                      });
+                  Remove transition
+                </button>
+              </>
+            )}
+            {tab === "Filters" && (
+              <div className="tiles">
+                {Object.entries(looks).map(([name, color]) => (
+                  <button
+                    key={name}
+                    onClick={() =>
+                      apply({ type: "update_color", color: { ...DEFAULT_COLOR, ...color } }, name + " filter")
                     }
-                  }}
-                >
-                  Insert
-                </Button>
+                  >
+                    <span
+                      className="effect-thumb"
+                      style={{
+                        filter: `saturate(${color.saturation ?? 1}) contrast(${color.contrast ?? 1}) sepia(${Math.max(0, color.temperature ?? 0)}) hue-rotate(${(color.tint ?? 0) * -80}deg)`,
+                      }}
+                    >
+                      {a && <Thumb asset={a} />}
+                    </span>
+                    {name}
+                  </button>
+                ))}
               </div>
-            ))}
-          </div>
-        )}
-
-        {tab === "stock" && (
-          <div className="rf-lib-list">
-            {STOCK_LIBRARY.map((st) => (
-              <div key={st.id} className="rf-lib-row">
-                <Film size={13} className="rf-muted-icon" />
-                <div className="rf-lib-text">
-                  <span>{st.name}</span>
-                  <span className="rf-muted-text">
-                    {st.dur} · {st.tag}
-                  </span>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  onClick={() => pushToast({ kind: "success", title: "Stock Clip Added", detail: `${st.name} downloaded to Media Bin.` })}
+            )}
+            {tab === "Effects" && (
+              <>
+                {(
+                  [
+                    ["Slow push in", 1, 1.25],
+                    ["Pull back", 1.3, 1],
+                    ["Punch in", 1, 1.6],
+                  ] as const
+                ).map(([name, start, end]) => (
+                  <button
+                    key={name}
+                    className="type-preset"
+                    onClick={() =>
+                      apply(
+                        {
+                          type: "batch",
+                          label: name,
+                          commands: ["transform.scale_x", "transform.scale_y"].flatMap((property) =>
+                            [start, end].map((value, i) => ({
+                              type: "set_keyframe",
+                              property,
+                              value,
+                              clip_id: clip?.id,
+                              local_time_us: i * (name === "Punch in" ? 200000 : (clip?.duration_us ?? 0)),
+                              easing: "ease_in_out",
+                            })),
+                          ),
+                        },
+                        name,
+                      )
+                    }
+                  >
+                    {name}
+                  </button>
+                ))}
+                <button
+                  className="secondary"
+                  onClick={() => apply({ type: "update_color", color: { vignette: 0.78 } }, "Vignette")}
                 >
-                  Import
-                </Button>
-              </div>
-            ))}
-          </div>
+                  Vignette
+                </button>
+                <button
+                  className="secondary"
+                  onClick={() => apply({ type: "update_color", color: { vignette: 0 } }, "Clear vignette")}
+                >
+                  Clear vignette
+                </button>
+              </>
+            )}
+          </>
         )}
       </div>
-    </div>
+    </>
   );
-};
+}
+
+export function ProjectBinPanel() {
+  const tab = useStudio((s) => s.tab);
+  return (
+    <>
+      <Rail tab={tab} />
+      <div className="library-content" key={tab}>
+        {tab === "Media" ? (
+          <MediaBin />
+        ) : tab === "Audio" ? (
+          <AudioLibrary />
+        ) : tab === "Captions" ? (
+          <CaptionsPanel />
+        ) : tab === "Mixer" || tab === "Scopes" ? (
+          <>
+            <div className="library-head">
+              <h2>{tab}</h2>
+              <IconButton label="Close" onClick={() => studio().setTab(tab === "Mixer" ? "Audio" : "Media")}>
+                <X size={16} />
+              </IconButton>
+            </div>
+            <div className="scroll technical">
+              {tab === "Mixer" ? <AudioMixerPanel /> : <LumetriScopesPanel />}
+            </div>
+          </>
+        ) : (
+          <Catalog tab={tab} />
+        )}
+      </div>
+    </>
+  );
+}

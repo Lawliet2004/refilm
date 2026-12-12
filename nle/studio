@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Build and launch ReFilm from the current checkout, regardless of working directory.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd -P)"
+cd "$here"
+export REFILM_WORKSPACE="${REFILM_WORKSPACE:-$(dirname "$here")}"
+export REFILM_MCP_PATH="${REFILM_MCP_PATH:-$here/target/release/refilm-mcp}"
+studio="$here/app/src-tauri/target/release/refilm-studio"
+prepare_frontend(){
+  if [[ ! -x app/node_modules/.bin/vite || app/package-lock.json -nt app/node_modules/.package-lock.json ]]; then
+    (cd app && npm ci)
+  fi
+}
+build_release(){
+  prepare_frontend
+  cargo build --release --locked -p refilm-cli -p refilm-mcp
+  (cd app && npm run build)
+  (cd app/src-tauri && cargo build --release --features custom-protocol --locked)
+}
+case "${1:-}" in
+  --build) build_release; exit 0 ;;
+  --dev)
+    prepare_frontend
+    cargo build --locked -p refilm-mcp
+    export REFILM_MCP_PATH="$here/target/debug/refilm-mcp"
+    cd app
+    exec npm run tauri dev ;;
+  --web) prepare_frontend; cd app; exec npm run dev ;;
+  --mcp) exec "$REFILM_MCP_PATH" ;;
+  --help|-h) printf '%s\n' "Usage: nle/studio [--build | --dev | --web | --mcp]"; exit 0 ;;
+  "") if [[ ! -x "$studio" || ! -x "$REFILM_MCP_PATH" || ! -f "$(dirname "$studio")/reel/Summit.mp4" ]]; then build_release; fi ;;
+  *) printf '%s\n' "Unknown option. Run nle/studio --help." >&2; exit 2 ;;
+esac
+exec "$studio"
+

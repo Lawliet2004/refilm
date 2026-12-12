@@ -8,12 +8,12 @@ fn tool_definitions() -> Value {
     json!([
         {
             "name": "get_timeline_state",
-            "description": "Inspect the live ReFilm NLE timeline: project settings, imported media assets, tracks, clips, keyframes, markers, playhead position, and current selection.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {},
-                "additionalProperties": false
-            }
+            "description": "Read compact timeline in microseconds. Use next_offset to page. For a small status check pass project_id and if_revision. Get one clip via clip_id, transcript rows via transcript_asset_id, or all data via full.",
+            "inputSchema": {"type":"object","properties":{
+                "full":{"type":"boolean"},"clip_id":{"type":"string"},
+                "project_id":{"type":"string"},"if_revision":{"type":"integer"},"transcript_asset_id":{"type":"string"},
+                "offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":200}
+            },"additionalProperties":false}
         },
         {
             "name": "capture_viewport",
@@ -22,34 +22,33 @@ fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "timecode": { "type": "string", "description": "Optional timecode (e.g. '4.5s', '00:00:12.500'). Defaults to current playhead." },
-                    "width": { "type": "integer", "default": 960 },
-                    "height": { "type": "integer", "default": 540 }
+                    "width": { "type": "integer", "default": 640 },
+                    "height": { "type": "integer", "default": 360 }
                 }
             }
         },
         {
             "name": "import_media",
-            "description": "Probe and import a local video, audio, or image file into the live ReFilm Media Bin.",
+            "description": "Import a local file, including generated footage. Give track_id to insert in the same edit (default append).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Absolute path to the media file." }
+                    "path": { "type": "string", "description": "Absolute path to the media file." },
+                    "track_id":{"type":"string"}, "start_us":{"type":"integer"}, "revision":{"type":"integer","minimum":0},"project_id":{"type":"string"}
                 },
-                "required": ["path"]
+                "required": ["path","revision","project_id"]
             }
         },
         {
             "name": "dispatch_edit",
-            "description": "Execute any atomic timeline edit command on the live ReFilm Command Bus (add_clip, split_clip, move_clip, trim_clip, remove_clip, set_clip_speed, update_transform, update_color, update_audio, set_keyframe, add_marker, set_playhead, set_selection, batch). All edits appear live in the GUI and are undoable.",
+            "description": "Submit one edit or a batch for human preview. Only applies immediately in automatic mode. Pass the id as project_id and the revision you read. Never retry a pending batch.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "command": {
-                        "type": "object",
-                        "description": "Tagged Command JSON object with a 'type' field (e.g. {\"type\":\"split_clip\",\"clip_id\":\"...\",\"at_timeline_us\":4000000})."
-                    }
+                    "revision":{"type":"integer","minimum":0},"project_id":{"type":"string"},
+                    "command":{"type":"object","description":"Tagged Rust command, e.g. {\"type\":\"batch\",\"label\":\"Rough cut\",\"commands\":[{\"type\":\"split_clip\",\"clip_id\":\"...\",\"at_timeline_us\":4000000}]}"}
                 },
-                "required": ["command"]
+                "required": ["command","revision","project_id"]
             }
         },
         {
@@ -65,7 +64,7 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "restore_checkpoint",
-            "description": "Restore a previously saved named checkpoint.",
+            "description": "Restore a saved checkpoint in automatic mode only.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -76,17 +75,17 @@ fn tool_definitions() -> Value {
         },
         {
             "name": "undo",
-            "description": "Undo the last edit on the live timeline.",
+            "description": "Undo in automatic mode only.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
             "name": "redo",
-            "description": "Redo the last undone edit on the live timeline.",
+            "description": "Redo in automatic mode only.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
             "name": "export_video",
-            "description": "Render and export the current timeline to an MP4 file.",
+            "description": "Export to a new MP4 file in automatic mode only.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -100,13 +99,21 @@ fn tool_definitions() -> Value {
     ])
 }
 
-async fn call_tool(name: &str, args: &Value) -> anyhow::Result<Value> {
+async fn call_tool(name: &str, args: &Value, client: &str) -> anyhow::Result<Value> {
     let sock = default_socket_path();
     match name {
         "get_timeline_state" => {
-            let data = send_request(&sock, &IpcRequest::GetProject).await?;
+            let query = serde_json::from_value(args.clone())?;
+            let data = send_request(
+                &sock,
+                &IpcRequest::AgentState {
+                    client: client.to_owned(),
+                    query,
+                },
+            )
+            .await?;
             Ok(json!({
-                "content": [{ "type": "text", "text": serde_json::to_string_pretty(&data)? }]
+                "content": [{ "type": "text", "text": serde_json::to_string(&data)? }]
             }))
         }
         "capture_viewport" => {
@@ -114,8 +121,16 @@ async fn call_tool(name: &str, args: &Value) -> anyhow::Result<Value> {
                 Some(tc) => Some(parse_timecode(tc)?),
                 None => None,
             };
-            let width = args.get("width").and_then(|v| v.as_u64()).unwrap_or(960) as u32;
-            let height = args.get("height").and_then(|v| v.as_u64()).unwrap_or(540) as u32;
+            let width = args
+                .get("width")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(640)
+                .clamp(16, 1920) as u32;
+            let height = args
+                .get("height")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(360)
+                .clamp(16, 1920) as u32;
             let data = send_request(
                 &sock,
                 &IpcRequest::RenderFrame {
@@ -141,35 +156,63 @@ async fn call_tool(name: &str, args: &Value) -> anyhow::Result<Value> {
                 .to_string();
             let data = send_request(
                 &sock,
-                &IpcRequest::ImportFile {
+                &IpcRequest::AgentImport {
+                    client: client.to_owned(),
                     path,
-                    origin: CommandOrigin::AiAgent,
+                    project_id: Some(
+                        args["project_id"]
+                            .as_str()
+                            .ok_or_else(|| {
+                                anyhow::anyhow!(
+                                    "Read get_timeline_state first, then pass its id as project_id"
+                                )
+                            })?
+                            .to_owned(),
+                    ),
+                    revision: Some(args["revision"].as_u64().ok_or_else(|| {
+                        anyhow::anyhow!("Read get_timeline_state first and pass its revision")
+                    })?),
+                    track_id: args["track_id"].as_str().map(str::to_owned),
+                    start_us: args["start_us"].as_i64(),
                 },
             )
             .await?;
             Ok(json!({
-                "content": [{ "type": "text", "text": serde_json::to_string_pretty(&data)? }]
+                "content": [{ "type": "text", "text": serde_json::to_string(&data)? }]
             }))
         }
         "dispatch_edit" => {
             let cmd: Command = serde_json::from_value(args["command"].clone())?;
             let data = send_request(
                 &sock,
-                &IpcRequest::Dispatch {
+                &IpcRequest::AgentEdit {
+                    client: client.to_owned(),
                     command: cmd,
-                    origin: CommandOrigin::AiAgent,
+                    project_id: Some(
+                        args["project_id"]
+                            .as_str()
+                            .ok_or_else(|| {
+                                anyhow::anyhow!(
+                                    "Read get_timeline_state first, then pass its id as project_id"
+                                )
+                            })?
+                            .to_owned(),
+                    ),
+                    revision: Some(args["revision"].as_u64().ok_or_else(|| {
+                        anyhow::anyhow!("Read get_timeline_state first and pass its revision")
+                    })?),
                 },
             )
             .await?;
             Ok(json!({
-                "content": [{ "type": "text", "text": serde_json::to_string_pretty(&data)? }]
+                "content": [{ "type": "text", "text": serde_json::to_string(&data)? }]
             }))
         }
         "create_checkpoint" => {
             let cp = args["name"].as_str().unwrap_or("ai_checkpoint").to_string();
             let data = send_request(&sock, &IpcRequest::CreateCheckpoint { name: cp }).await?;
             Ok(json!({
-                "content": [{ "type": "text", "text": serde_json::to_string_pretty(&data)? }]
+                "content": [{ "type": "text", "text": serde_json::to_string(&data)? }]
             }))
         }
         "restore_checkpoint" => {
@@ -183,19 +226,31 @@ async fn call_tool(name: &str, args: &Value) -> anyhow::Result<Value> {
             )
             .await?;
             Ok(json!({
-                "content": [{ "type": "text", "text": serde_json::to_string_pretty(&data)? }]
+                "content": [{ "type": "text", "text": serde_json::to_string(&data)? }]
             }))
         }
         "undo" => {
-            let data = send_request(&sock, &IpcRequest::Undo { origin: CommandOrigin::AiAgent }).await?;
+            let data = send_request(
+                &sock,
+                &IpcRequest::Undo {
+                    origin: CommandOrigin::AiAgent,
+                },
+            )
+            .await?;
             Ok(json!({
-                "content": [{ "type": "text", "text": serde_json::to_string_pretty(&data)? }]
+                "content": [{ "type": "text", "text": serde_json::to_string(&data)? }]
             }))
         }
         "redo" => {
-            let data = send_request(&sock, &IpcRequest::Redo { origin: CommandOrigin::AiAgent }).await?;
+            let data = send_request(
+                &sock,
+                &IpcRequest::Redo {
+                    origin: CommandOrigin::AiAgent,
+                },
+            )
+            .await?;
             Ok(json!({
-                "content": [{ "type": "text", "text": serde_json::to_string_pretty(&data)? }]
+                "content": [{ "type": "text", "text": serde_json::to_string(&data)? }]
             }))
         }
         "export_video" => {
@@ -211,7 +266,7 @@ async fn call_tool(name: &str, args: &Value) -> anyhow::Result<Value> {
                 .to_string();
             let data = send_request(
                 &sock,
-                &IpcRequest::Export {
+                &IpcRequest::AgentExport {
                     output_path,
                     options: ExportOptions {
                         crf,
@@ -222,7 +277,7 @@ async fn call_tool(name: &str, args: &Value) -> anyhow::Result<Value> {
             )
             .await?;
             Ok(json!({
-                "content": [{ "type": "text", "text": serde_json::to_string_pretty(&data)? }]
+                "content": [{ "type": "text", "text": serde_json::to_string(&data)? }]
             }))
         }
         other => anyhow::bail!("unknown tool: {other}"),
@@ -235,6 +290,7 @@ async fn main() -> anyhow::Result<()> {
     let mut stdout = io::stdout();
     let mut lines = BufReader::new(stdin).lines();
 
+    let mut client = String::from("MCP");
     while let Some(line) = lines.next_line().await? {
         if line.trim().is_empty() {
             continue;
@@ -251,12 +307,22 @@ async fn main() -> anyhow::Result<()> {
             continue;
         }
 
+        if method == "initialize" {
+            if let Some(name) = req["params"]["clientInfo"]["name"].as_str() {
+                client = name.chars().filter(|c| !c.is_control()).take(64).collect();
+            }
+        }
+        let protocol = match req["params"]["protocolVersion"].as_str() {
+            Some(v @ ("2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25")) => v,
+            _ => "2025-11-25",
+        };
         let response = match method {
+            "ping" => json!({"jsonrpc":"2.0","id":id,"result":{}}),
             "initialize" => json!({
                 "jsonrpc": "2.0",
                 "id": id,
                 "result": {
-                    "protocolVersion": "2024-11-05",
+                    "protocolVersion":protocol,
                     "capabilities": { "tools": {} },
                     "serverInfo": { "name": "refilm-mcp", "version": "0.1.0" }
                 }
@@ -269,8 +335,11 @@ async fn main() -> anyhow::Result<()> {
             "tools/call" => {
                 let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
                 let tool_name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
-                let tool_args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-                match call_tool(tool_name, &tool_args).await {
+                let tool_args = params
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                match call_tool(tool_name, &tool_args, &client).await {
                     Ok(res) => json!({ "jsonrpc": "2.0", "id": id, "result": res }),
                     Err(e) => json!({
                         "jsonrpc": "2.0",

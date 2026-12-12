@@ -1,7 +1,12 @@
 use crate::decoder::{DecodedFrame, FrameDecoder, RgbaFrame};
+use crate::gpu_drivers::GpuAdapterInfo;
+use crate::lut::{Lut3D, LutCache};
+use crate::text_render::TextRasterCache;
 use bytemuck::{Pod, Zeroable};
-use refilm_core::{BlendMode, MediaAsset, MediaKind, Project, TimeUs, TrackKind};
-use std::sync::{Arc, Mutex};
+use refilm_core::{
+    BlendMode, Clip, MediaAsset, MediaKind, Project, TextStyle, TimeUs, TrackKind, TransitionKind,
+};
+use std::sync::{Arc, Mutex, RwLock};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -12,6 +17,11 @@ struct LayerUniforms {
     color_basic: [f32; 4], // exposure, contrast, saturation, temperature
     color_tone: [f32; 4],  // tint, highlights, shadows, whites
     color_extra: [f32; 4], // blacks, vibrance, vignette, sharpen
+    crop_params: [f32; 4], // left, right, top, bottom
+    fx_params: [f32; 4],   // crop_feather, blur_radius, chroma_strength, chroma_smooth
+    fx_extra: [f32; 4],    // key_r, key_g, key_b, lut_strength
+    trans_tex: [f32; 4],   // trans_mode, trans_progress, tex_w, tex_h
+    lut_info: [f32; 4],    // lut_size, 0, 0, 0
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -24,8 +34,10 @@ struct PooledLayerSlot {
     kind: LayerTextureKind,
     width: u32,
     height: u32,
+    lut_size: u32,
     tex_a: wgpu::Texture,
     tex_b: wgpu::Texture,
+    lut_tex: wgpu::Texture,
     uniform_buf: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
 }
@@ -49,20 +61,24 @@ struct GpuPipelines {
     rgba_multiply: wgpu::RenderPipeline,
     rgba_screen: wgpu::RenderPipeline,
     rgba_add: wgpu::RenderPipeline,
+    rgba_difference: wgpu::RenderPipeline,
     nv12_normal: wgpu::RenderPipeline,
     nv12_multiply: wgpu::RenderPipeline,
     nv12_screen: wgpu::RenderPipeline,
     nv12_add: wgpu::RenderPipeline,
+    nv12_difference: wgpu::RenderPipeline,
 }
 
 pub struct GpuState {
     pub instance: wgpu::Instance,
     pub adapter_name: String,
+    pub adapter_info: GpuAdapterInfo,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pipelines: GpuPipelines,
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    identity_lut: Arc<Lut3D>,
     pool: Mutex<GpuPool>,
 }
 
@@ -135,23 +151,61 @@ fn blend_add() -> wgpu::BlendState {
     }
 }
 
+fn blend_difference() -> wgpu::BlendState {
+    wgpu::BlendState {
+        color: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::SrcAlpha,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::ReverseSubtract,
+        },
+        alpha: wgpu::BlendComponent::OVER,
+    }
+}
+
 impl GpuState {
-    fn try_init() -> Option<Self> {
+    fn try_init(preferred_name: Option<&str>) -> Option<Self> {
         let instance = wgpu::Instance::default();
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: None,
-            force_fallback_adapter: false,
-        }))?;
 
-        let adapter_name = adapter.get_info().name;
+        let chosen_adapter = if let Some(target_name) = preferred_name {
+            instance
+                .enumerate_adapters(wgpu::Backends::all())
+                .into_iter()
+                .find(|a| a.get_info().name.eq_ignore_ascii_case(target_name))
+                .or_else(|| {
+                    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                        power_preference: wgpu::PowerPreference::HighPerformance,
+                        compatible_surface: None,
+                        force_fallback_adapter: false,
+                    }))
+                })
+        } else {
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            }))
+        }?;
 
-        let (device, queue) = pollster::block_on(adapter.request_device(
+        let raw_info = chosen_adapter.get_info();
+        let adapter_name = raw_info.name.clone();
+        let adapter_info = GpuAdapterInfo {
+            index: 0,
+            name: raw_info.name,
+            backend: format!("{:?}", raw_info.backend),
+            device_type: format!("{:?}", raw_info.device_type),
+            vendor_id: raw_info.vendor,
+            device_id: raw_info.device,
+            driver: raw_info.driver,
+            driver_info: raw_info.driver_info,
+            is_preferred: matches!(raw_info.device_type, wgpu::DeviceType::DiscreteGpu),
+        };
+
+        let (device, queue) = pollster::block_on(chosen_adapter.request_device(
             &wgpu::DeviceDescriptor {
                 label: Some("refilm-gpu-compositor"),
                 required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::downlevel_defaults()
-                    .using_resolution(adapter.limits()),
+                required_limits:
+                    wgpu::Limits::downlevel_defaults().using_resolution(chosen_adapter.limits()),
                 memory_hints: wgpu::MemoryHints::Performance,
             },
             None,
@@ -202,6 +256,16 @@ impl GpuState {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -249,6 +313,15 @@ impl GpuState {
                 blend_add(),
                 "rgba-add",
             ),
+            rgba_difference: make_pipeline(
+                &device,
+                &pipeline_layout,
+                &shader,
+                "fs_rgba",
+                fmt,
+                blend_difference(),
+                "rgba-difference",
+            ),
             nv12_normal: make_pipeline(
                 &device,
                 &pipeline_layout,
@@ -285,6 +358,15 @@ impl GpuState {
                 blend_add(),
                 "nv12-add",
             ),
+            nv12_difference: make_pipeline(
+                &device,
+                &pipeline_layout,
+                &shader,
+                "fs_nv12",
+                fmt,
+                blend_difference(),
+                "nv12-difference",
+            ),
         };
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -297,11 +379,13 @@ impl GpuState {
         Some(Self {
             instance,
             adapter_name,
+            adapter_info,
             device,
             queue,
             pipelines,
             bind_group_layout,
             sampler,
+            identity_lut: Arc::new(Lut3D::identity(2)),
             pool: Mutex::new(GpuPool {
                 target: None,
                 slots: Vec::new(),
@@ -309,7 +393,13 @@ impl GpuState {
         })
     }
 
-    fn create_slot(&self, kind: LayerTextureKind, width: u32, height: u32) -> PooledLayerSlot {
+    fn create_slot(
+        &self,
+        kind: LayerTextureKind,
+        width: u32,
+        height: u32,
+        lut_size: u32,
+    ) -> PooledLayerSlot {
         let (tex_a, tex_b) = match kind {
             LayerTextureKind::Nv12 => {
                 let y_tex = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -375,8 +465,25 @@ impl GpuState {
             }
         };
 
+        let lut_s = lut_size.clamp(2, 65);
+        let lut_tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("layer-lut3d-strip"),
+            size: wgpu::Extent3d {
+                width: lut_s * lut_s,
+                height: lut_s,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+
         let view_a = tex_a.create_view(&wgpu::TextureViewDescriptor::default());
         let view_b = tex_b.create_view(&wgpu::TextureViewDescriptor::default());
+        let view_lut = lut_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let uniform_buf = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("layer-uniforms"),
             size: std::mem::size_of::<LayerUniforms>() as u64,
@@ -403,6 +510,10 @@ impl GpuState {
                     binding: 3,
                     resource: uniform_buf.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&view_lut),
+                },
             ],
         });
 
@@ -410,8 +521,10 @@ impl GpuState {
             kind,
             width,
             height,
+            lut_size: lut_s,
             tex_a,
             tex_b,
+            lut_tex,
             uniform_buf,
             bind_group,
         }
@@ -456,16 +569,20 @@ impl GpuState {
         match (kind, blend) {
             (LayerTextureKind::Nv12, BlendMode::Normal) => &self.pipelines.nv12_normal,
             (LayerTextureKind::Nv12, BlendMode::Multiply) => &self.pipelines.nv12_multiply,
-            (LayerTextureKind::Nv12, BlendMode::Screen | BlendMode::Overlay) => {
-                &self.pipelines.nv12_screen
-            }
+            (
+                LayerTextureKind::Nv12,
+                BlendMode::Screen | BlendMode::Overlay | BlendMode::SoftLight,
+            ) => &self.pipelines.nv12_screen,
             (LayerTextureKind::Nv12, BlendMode::Add) => &self.pipelines.nv12_add,
+            (LayerTextureKind::Nv12, BlendMode::Difference) => &self.pipelines.nv12_difference,
             (LayerTextureKind::Rgba, BlendMode::Normal) => &self.pipelines.rgba_normal,
             (LayerTextureKind::Rgba, BlendMode::Multiply) => &self.pipelines.rgba_multiply,
-            (LayerTextureKind::Rgba, BlendMode::Screen | BlendMode::Overlay) => {
-                &self.pipelines.rgba_screen
-            }
+            (
+                LayerTextureKind::Rgba,
+                BlendMode::Screen | BlendMode::Overlay | BlendMode::SoftLight,
+            ) => &self.pipelines.rgba_screen,
             (LayerTextureKind::Rgba, BlendMode::Add) => &self.pipelines.rgba_add,
+            (LayerTextureKind::Rgba, BlendMode::Difference) => &self.pipelines.rgba_difference,
         }
     }
 }
@@ -474,6 +591,7 @@ struct RenderLayer {
     frame: Arc<DecodedFrame>,
     blend: BlendMode,
     uniforms: LayerUniforms,
+    lut: Option<Arc<Lut3D>>,
 }
 
 fn compute_aspect_fit(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> (f32, f32) {
@@ -488,38 +606,209 @@ fn compute_aspect_fit(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> (f32, f
     }
 }
 
+fn eval_clip_transition(clip: &Clip, local_us: TimeUs) -> (f32, f32, f32, f32, f32) {
+    // Returns (opacity_mult, trans_mode, trans_progress, offset_x, scale_mult)
+    let mut op = 1.0f32;
+    let mut mode = 0.0f32;
+    let mut prog = 1.0f32;
+    let mut ox = 0.0f32;
+    let mut sm = 1.0f32;
+
+    if let Some(ref tr) = clip.transition_in {
+        if tr.duration_us > 0 && local_us < tr.duration_us {
+            let p = (local_us as f32 / tr.duration_us as f32).clamp(0.0, 1.0);
+            match tr.kind {
+                TransitionKind::CrossDissolve => op *= p,
+                TransitionKind::DipToBlack => {
+                    mode = 1.0;
+                    prog = p;
+                }
+                TransitionKind::DipToWhite => {
+                    mode = 2.0;
+                    prog = p;
+                }
+                TransitionKind::WipeLeft => {
+                    mode = 3.0;
+                    prog = p;
+                }
+                TransitionKind::WipeRight => {
+                    mode = 4.0;
+                    prog = p;
+                }
+                TransitionKind::WipeUp => {
+                    mode = 5.0;
+                    prog = p;
+                }
+                TransitionKind::WipeDown => {
+                    mode = 6.0;
+                    prog = p;
+                }
+                TransitionKind::PushLeft => {
+                    ox += 1.0 - p;
+                }
+                TransitionKind::Zoom => {
+                    sm *= 0.85 + 0.15 * p;
+                    op *= p;
+                }
+            }
+        }
+    }
+
+    if let Some(ref tr) = clip.transition_out {
+        let rem = clip.duration_us - local_us;
+        if tr.duration_us > 0 && rem < tr.duration_us {
+            let p = (rem as f32 / tr.duration_us as f32).clamp(0.0, 1.0);
+            match tr.kind {
+                TransitionKind::CrossDissolve => op *= p,
+                TransitionKind::DipToBlack => {
+                    mode = 1.0;
+                    prog = prog.min(p);
+                }
+                TransitionKind::DipToWhite => {
+                    mode = 2.0;
+                    prog = prog.min(p);
+                }
+                TransitionKind::WipeLeft => {
+                    mode = 4.0;
+                    prog = prog.min(p);
+                }
+                TransitionKind::WipeRight => {
+                    mode = 3.0;
+                    prog = prog.min(p);
+                }
+                TransitionKind::WipeUp => {
+                    mode = 6.0;
+                    prog = prog.min(p);
+                }
+                TransitionKind::WipeDown => {
+                    mode = 5.0;
+                    prog = prog.min(p);
+                }
+                TransitionKind::PushLeft => {
+                    ox -= 1.0 - p;
+                }
+                TransitionKind::Zoom => {
+                    sm *= 1.0 + 0.15 * (1.0 - p);
+                    op *= p;
+                }
+            }
+        }
+    }
+
+    (op, mode, prog, ox, sm)
+}
+
+fn extract_fx_params(clip: &Clip) -> (f32, f32, f32, [f32; 3]) {
+    // Returns (blur_radius, chroma_strength, chroma_smooth, chroma_rgb)
+    let mut blur = 0.0f32;
+    let mut ck_strength = 0.0f32;
+    let mut ck_smooth = 0.12f32;
+    let mut ck_rgb = [0.0f32, 0.85f32, 0.2f32]; // classic green screen default
+
+    for fx in &clip.effects {
+        if !fx.enabled {
+            continue;
+        }
+        let kind = fx.kind.to_ascii_lowercase();
+        if kind.contains("blur") {
+            let r = fx
+                .params
+                .get("radius")
+                .or_else(|| fx.params.get("amount"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(4.0) as f32;
+            blur = blur.max(r.clamp(0.0, 32.0));
+        } else if kind.contains("chroma") || kind.contains("key") {
+            ck_strength = fx
+                .params
+                .get("similarity")
+                .or_else(|| fx.params.get("strength"))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.32) as f32;
+            ck_smooth = fx
+                .params
+                .get("smoothness")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.12) as f32;
+            if let Some(color_str) = fx.params.get("color").and_then(|v| v.as_str()) {
+                let s = color_str.trim().trim_start_matches('#');
+                if s.len() == 6 {
+                    if let (Ok(r), Ok(g), Ok(b)) = (
+                        u8::from_str_radix(&s[0..2], 16),
+                        u8::from_str_radix(&s[2..4], 16),
+                        u8::from_str_radix(&s[4..6], 16),
+                    ) {
+                        ck_rgb = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0];
+                    }
+                }
+            }
+        }
+    }
+    (blur, ck_strength, ck_smooth, ck_rgb)
+}
+
 pub struct Compositor {
-    gpu: Option<GpuState>,
+    gpu: RwLock<Option<GpuState>>,
     decoder: Arc<FrameDecoder>,
+    text_cache: TextRasterCache,
+    lut_cache: LutCache,
 }
 
 impl Compositor {
     pub fn new(decoder: Arc<FrameDecoder>) -> Self {
-        let gpu = GpuState::try_init();
+        let gpu = GpuState::try_init(None);
         if let Some(ref g) = gpu {
             tracing::info!(
-                "ReFilm GPU compositor initialized (wgpu NV12 + Lumetri) on {}",
-                g.adapter_name
+                "ReFilm GPU compositor initialized (wgpu NV12 + Lumetri + LUT + Fx) on {} ({})",
+                g.adapter_name,
+                g.adapter_info.backend
             );
         } else {
             tracing::warn!("wgpu adapter unavailable; falling back to CPU compositor");
         }
-        Self { gpu, decoder }
+        Self {
+            gpu: RwLock::new(gpu),
+            decoder,
+            text_cache: TextRasterCache::new(),
+            lut_cache: LutCache::new(),
+        }
+    }
+
+    /// Hot-switch the active GPU adapter at runtime (or pass `None` / `"cpu"` to use software fallback).
+    pub fn switch_gpu_adapter(&self, adapter_name: Option<&str>) -> Option<GpuAdapterInfo> {
+        let next = match adapter_name {
+            Some(n) if n.eq_ignore_ascii_case("cpu") || n.eq_ignore_ascii_case("software") => None,
+            other => GpuState::try_init(other),
+        };
+        let info = next.as_ref().map(|g| g.adapter_info.clone());
+        if let Ok(mut guard) = self.gpu.write() {
+            *guard = next;
+        }
+        info
     }
 
     pub fn is_gpu_accelerated(&self) -> bool {
-        self.gpu.is_some()
+        self.gpu.read().map(|g| g.is_some()).unwrap_or(false)
     }
 
-    pub fn adapter_name(&self) -> Option<&str> {
-        self.gpu.as_ref().map(|g| g.adapter_name.as_str())
+    pub fn adapter_name(&self) -> Option<String> {
+        self.gpu
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.adapter_name.clone()))
+    }
+
+    pub fn adapter_info(&self) -> Option<GpuAdapterInfo> {
+        self.gpu
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.adapter_info.clone()))
     }
 
     pub fn decoder(&self) -> &Arc<FrameDecoder> {
         &self.decoder
     }
 
-    /// Render a single media asset frame for the Premiere Source Monitor.
     pub fn render_source_frame(
         &self,
         asset: &MediaAsset,
@@ -542,11 +831,14 @@ impl Compositor {
             height,
             is_image,
         )?;
-        let (fit_x, fit_y) = compute_aspect_fit(frame.width(), frame.height(), width, height);
+        let fw = frame.width();
+        let fh = frame.height();
+        let (fit_x, fit_y) = compute_aspect_fit(fw, fh, width, height);
         let dst_aspect = (width as f32 / height.max(1) as f32).max(0.1);
         let layer = RenderLayer {
             frame,
             blend: BlendMode::Normal,
+            lut: None,
             uniforms: LayerUniforms {
                 transform_a: [0.0, 0.0, 1.0, 1.0],
                 transform_b: [1.0, 0.0, 1.0, dst_aspect],
@@ -554,16 +846,21 @@ impl Compositor {
                 color_basic: [0.0, 1.0, 1.0, 0.0],
                 color_tone: [0.0, 0.0, 0.0, 0.0],
                 color_extra: [0.0, 0.0, 0.0, 0.0],
+                crop_params: [0.0; 4],
+                fx_params: [0.0; 4],
+                fx_extra: [0.0; 4],
+                trans_tex: [0.0, 1.0, fw as f32, fh as f32],
+                lut_info: [2.0, 0.0, 0.0, 0.0],
             },
         };
-        if let Some(gpu) = &self.gpu {
+        let gpu_guard = self.gpu.read().unwrap();
+        if let Some(ref gpu) = *gpu_guard {
             self.render_gpu_readback(gpu, &[layer], width, height)
         } else {
             Ok(self.render_cpu(&[layer], width, height))
         }
     }
 
-    /// Render the full multi-track timeline at `timeline_us` into an RGBA frame of `width x height`.
     pub fn render_frame(
         &self,
         project: &Project,
@@ -575,14 +872,54 @@ impl Compositor {
         if layers.is_empty() {
             return Ok(RgbaFrame::black(width, height));
         }
-        if let Some(gpu) = &self.gpu {
+        let gpu_guard = self.gpu.read().unwrap();
+        if let Some(ref gpu) = *gpu_guard {
             self.render_gpu_readback(gpu, &layers, width, height)
         } else {
             Ok(self.render_cpu(&layers, width, height))
         }
     }
 
-    /// Render directly into any wgpu::TextureView (used for zero-readback native wgpu::Surface windows).
+    /// Render side-by-side split-screen A/B comparison between two timelines (used by Agent Proposal Review).
+    pub fn render_ab_compare_frame(
+        &self,
+        project_a: &Project,
+        project_b: &Project,
+        timeline_us: TimeUs,
+        split_ratio: f32,
+        width: u32,
+        height: u32,
+    ) -> anyhow::Result<RgbaFrame> {
+        let frame_a = self.render_frame(project_a, timeline_us, width, height)?;
+        let frame_b = self.render_frame(project_b, timeline_us, width, height)?;
+        let split_x = ((width as f32) * split_ratio.clamp(0.05, 0.95)).round() as usize;
+        let w = width as usize;
+        let h = height as usize;
+        let mut out = frame_a.data;
+        for y in 0..h {
+            let row = y * w * 4;
+            let split_off = row + split_x * 4;
+            let row_end = row + w * 4;
+            if split_off < row_end {
+                out[split_off..row_end].copy_from_slice(&frame_b.data[split_off..row_end]);
+            }
+            // Crisp 2px amber divider line (#E8A94A)
+            for dx in 0..2 {
+                let x = split_x.saturating_add(dx).min(w.saturating_sub(1));
+                let idx = row + x * 4;
+                out[idx] = 232;
+                out[idx + 1] = 169;
+                out[idx + 2] = 74;
+                out[idx + 3] = 255;
+            }
+        }
+        Ok(RgbaFrame {
+            width,
+            height,
+            data: out,
+        })
+    }
+
     pub fn render_to_texture_view(
         &self,
         project: &Project,
@@ -591,7 +928,8 @@ impl Compositor {
         width: u32,
         height: u32,
     ) -> anyhow::Result<bool> {
-        let Some(gpu) = &self.gpu else {
+        let gpu_guard = self.gpu.read().unwrap();
+        let Some(ref gpu) = *gpu_guard else {
             return Ok(false);
         };
         let layers = self.collect_layers(project, timeline_us, width, height)?;
@@ -616,16 +954,114 @@ impl Compositor {
         height: u32,
     ) -> anyhow::Result<Vec<RenderLayer>> {
         let dst_aspect = (width as f32 / height.max(1) as f32).max(0.1);
-        let mut layers = Vec::new();
+        let mut layers: Vec<RenderLayer> = Vec::new();
+        let mut active_adjustment_grade: Option<&Clip> = None;
 
-        for track in &project.tracks {
-            if track.kind != TrackKind::Video || !track.visible {
+        // Keep all text lanes above the video stack, including newly added V tracks.
+        for track in project
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Video)
+            .chain(
+                project
+                    .tracks
+                    .iter()
+                    .filter(|t| t.kind == TrackKind::Subtitle),
+            )
+        {
+            if track.kind == TrackKind::Audio || !track.visible {
                 continue;
             }
             for clip in &track.clips {
-                if !clip.enabled {
+                if !clip.enabled || !clip.contains_timeline_us(timeline_us) {
                     continue;
                 }
+                let local_us = timeline_us - clip.timeline_start_us;
+
+                // Adjustment Layer: accumulates color grade onto all underlying layers
+                if clip.asset_id == "adjustment" {
+                    active_adjustment_grade = Some(clip);
+                    continue;
+                }
+
+                // Title / Caption / Subtitle GPU overlay
+                if clip.asset_id == "title"
+                    || clip.asset_id == "subtitle"
+                    || track.kind == TrackKind::Subtitle
+                {
+                    if let Some(ref text) = clip.text {
+                        let style = clip.text_style.clone().unwrap_or_else(|| {
+                            let mut s = TextStyle::default();
+                            if clip.asset_id == "title" {
+                                s.position_y = 0.50;
+                                s.font_size = 56.0;
+                                s.bg_opacity = 0.35;
+                            }
+                            s
+                        });
+                        let rgba = self
+                            .text_cache
+                            .render_text_overlay(text, &style, width, height);
+                        let (tr_op, tr_mode, tr_prog, tr_ox, tr_sm) =
+                            eval_clip_transition(clip, local_us);
+                        let x =
+                            clip.eval_property("transform.x", local_us, clip.transform.x) + tr_ox;
+                        let y = clip.eval_property("transform.y", local_us, clip.transform.y);
+                        let sx = clip.eval_property(
+                            "transform.scale_x",
+                            local_us,
+                            clip.transform.scale_x,
+                        ) * tr_sm;
+                        let sy = clip.eval_property(
+                            "transform.scale_y",
+                            local_us,
+                            clip.transform.scale_y,
+                        ) * tr_sm;
+                        let rot = clip
+                            .eval_property(
+                                "transform.rotation_deg",
+                                local_us,
+                                clip.transform.rotation_deg,
+                            )
+                            .to_radians();
+                        let opacity = clip.eval_property(
+                            "transform.opacity",
+                            local_us,
+                            clip.transform.opacity,
+                        ) * tr_op;
+
+                        layers.push(RenderLayer {
+                            frame: Arc::new(DecodedFrame::Rgba(rgba)),
+                            blend: clip.blend_mode,
+                            lut: None,
+                            uniforms: LayerUniforms {
+                                transform_a: [x, y, sx, sy],
+                                transform_b: [rot.cos(), rot.sin(), opacity, dst_aspect],
+                                fit_anchor: [
+                                    1.0,
+                                    1.0,
+                                    clip.transform.anchor_x,
+                                    clip.transform.anchor_y,
+                                ],
+                                color_basic: [0.0, 1.0, 1.0, 0.0],
+                                color_tone: [0.0; 4],
+                                color_extra: [0.0; 4],
+                                crop_params: [
+                                    clip.crop.left,
+                                    clip.crop.right,
+                                    clip.crop.top,
+                                    clip.crop.bottom,
+                                ],
+                                fx_params: [clip.crop.feather, 0.0, 0.0, 0.0],
+                                fx_extra: [0.0; 4],
+                                trans_tex: [tr_mode, tr_prog, width as f32, height as f32],
+                                lut_info: [2.0, 0.0, 0.0, 0.0],
+                            },
+                        });
+                    }
+                    continue;
+                }
+
                 let Some(src_us) = clip.timeline_to_source_us(timeline_us) else {
                     continue;
                 };
@@ -646,31 +1082,64 @@ impl Compositor {
                     height,
                     is_image,
                 )?;
-                let local_us = timeline_us - clip.timeline_start_us;
-                let x = clip.eval_property("transform.x", local_us, clip.transform.x);
+                let fw = frame.width();
+                let fh = frame.height();
+
+                let (tr_op, tr_mode, tr_prog, tr_ox, tr_sm) = eval_clip_transition(clip, local_us);
+                let x = clip.eval_property("transform.x", local_us, clip.transform.x) + tr_ox;
                 let y = clip.eval_property("transform.y", local_us, clip.transform.y);
-                let sx = clip.eval_property("transform.scale_x", local_us, clip.transform.scale_x);
-                let sy = clip.eval_property("transform.scale_y", local_us, clip.transform.scale_y);
+                let sx = clip.eval_property("transform.scale_x", local_us, clip.transform.scale_x)
+                    * tr_sm;
+                let sy = clip.eval_property("transform.scale_y", local_us, clip.transform.scale_y)
+                    * tr_sm;
                 let rot = clip
-                    .eval_property("transform.rotation_deg", local_us, clip.transform.rotation_deg)
+                    .eval_property(
+                        "transform.rotation_deg",
+                        local_us,
+                        clip.transform.rotation_deg,
+                    )
                     .to_radians();
                 let opacity =
-                    clip.eval_property("transform.opacity", local_us, clip.transform.opacity);
+                    clip.eval_property("transform.opacity", local_us, clip.transform.opacity)
+                        * tr_op;
 
-                let (fit_x, fit_y) = compute_aspect_fit(frame.width(), frame.height(), width, height);
+                let (fit_x, fit_y) = compute_aspect_fit(fw, fh, width, height);
+                let (blur, ck_strength, ck_smooth, ck_rgb) = extract_fx_params(clip);
+
+                let lut = clip
+                    .color
+                    .lut_path
+                    .as_deref()
+                    .and_then(|p| self.lut_cache.load(p));
+                let lut_strength = if lut.is_some() {
+                    clip.color.lut_strength.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let lut_size = lut.as_ref().map(|l| l.size as f32).unwrap_or(2.0);
 
                 layers.push(RenderLayer {
                     frame,
                     blend: clip.blend_mode,
+                    lut,
                     uniforms: LayerUniforms {
                         transform_a: [x, y, sx, sy],
                         transform_b: [rot.cos(), rot.sin(), opacity, dst_aspect],
-                        fit_anchor: [fit_x, fit_y, clip.transform.anchor_x, clip.transform.anchor_y],
+                        fit_anchor: [
+                            fit_x,
+                            fit_y,
+                            clip.transform.anchor_x,
+                            clip.transform.anchor_y,
+                        ],
                         color_basic: [
                             clip.eval_property("color.exposure", local_us, clip.color.exposure),
                             clip.eval_property("color.contrast", local_us, clip.color.contrast),
                             clip.eval_property("color.saturation", local_us, clip.color.saturation),
-                            clip.eval_property("color.temperature", local_us, clip.color.temperature),
+                            clip.eval_property(
+                                "color.temperature",
+                                local_us,
+                                clip.color.temperature,
+                            ),
                         ],
                         color_tone: [
                             clip.color.tint,
@@ -684,10 +1153,51 @@ impl Compositor {
                             clip.color.vignette,
                             clip.color.sharpen,
                         ],
+                        crop_params: [
+                            clip.crop.left,
+                            clip.crop.right,
+                            clip.crop.top,
+                            clip.crop.bottom,
+                        ],
+                        fx_params: [clip.crop.feather, blur, ck_strength, ck_smooth],
+                        fx_extra: [ck_rgb[0], ck_rgb[1], ck_rgb[2], lut_strength],
+                        trans_tex: [tr_mode, tr_prog, fw as f32, fh as f32],
+                        lut_info: [lut_size, 0.0, 0.0, 0.0],
                     },
                 });
             }
         }
+
+        // Apply active Adjustment Layer grade cleanly onto underlying video layers
+        if let Some(adj) = active_adjustment_grade {
+            let adj_lut = adj
+                .color
+                .lut_path
+                .as_deref()
+                .and_then(|p| self.lut_cache.load(p));
+            for layer in &mut layers {
+                layer.uniforms.color_basic[0] += adj.color.exposure;
+                layer.uniforms.color_basic[1] *= adj.color.contrast;
+                layer.uniforms.color_basic[2] *= adj.color.saturation;
+                layer.uniforms.color_basic[3] += adj.color.temperature;
+                layer.uniforms.color_tone[0] += adj.color.tint;
+                layer.uniforms.color_tone[1] += adj.color.highlights;
+                layer.uniforms.color_tone[2] += adj.color.shadows;
+                layer.uniforms.color_tone[3] += adj.color.whites;
+                layer.uniforms.color_extra[0] += adj.color.blacks;
+                layer.uniforms.color_extra[1] += adj.color.vibrance;
+                layer.uniforms.color_extra[2] += adj.color.vignette;
+                layer.uniforms.color_extra[3] += adj.color.sharpen;
+                if layer.lut.is_none() {
+                    if let Some(ref l) = adj_lut {
+                        layer.lut = Some(Arc::clone(l));
+                        layer.uniforms.fx_extra[3] = adj.color.lut_strength.clamp(0.0, 1.0);
+                        layer.uniforms.lut_info[0] = l.size as f32;
+                    }
+                }
+            }
+        }
+
         Ok(layers)
     }
 
@@ -704,14 +1214,16 @@ impl Compositor {
                 }
                 DecodedFrame::Rgba(f) => (LayerTextureKind::Rgba, f.width, f.height),
             };
+            let lut_ref = layer.lut.as_ref().unwrap_or(&gpu.identity_lut);
+            let lut_s = lut_ref.size;
 
             let needs_create = match slots.get(i) {
-                Some(s) => s.kind != kind || s.width != fw || s.height != fh,
+                Some(s) => s.kind != kind || s.width != fw || s.height != fh || s.lut_size != lut_s,
                 None => true,
             };
 
             if needs_create {
-                let slot = gpu.create_slot(kind, fw, fh);
+                let slot = gpu.create_slot(kind, fw, fh, lut_s);
                 if i < slots.len() {
                     slots[i] = slot;
                 } else {
@@ -790,6 +1302,29 @@ impl Compositor {
                     );
                 }
             }
+
+            // Upload 3D LUT strip
+            let lut_w = lut_ref.size * lut_ref.size;
+            gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &slot.lut_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &lut_ref.strip_rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * lut_w),
+                    rows_per_image: Some(lut_ref.size),
+                },
+                wgpu::Extent3d {
+                    width: lut_w,
+                    height: lut_ref.size,
+                    depth_or_array_layers: 1,
+                },
+            );
+
             gpu.queue
                 .write_buffer(&slot.uniform_buf, 0, bytemuck::bytes_of(&layer.uniforms));
         }
@@ -899,7 +1434,6 @@ impl Compositor {
             }
             v
         };
-        // Ensure exact length even if mapped was larger
         out.truncate((unpadded_bpr * height) as usize);
         drop(mapped);
         target.readback_buf.unmap();

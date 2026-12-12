@@ -32,6 +32,8 @@ pub struct Project {
     pub out_point_us: Option<TimeUs>,
     #[serde(default)]
     pub use_proxies: bool,
+    #[serde(default)]
+    pub transcripts: Vec<TranscriptSegment>,
     pub selected_clip_ids: Vec<String>,
     pub revision: u64,
 }
@@ -45,7 +47,7 @@ impl Project {
         a1.targeted = true;
         let a2 = Track::new("A2", TrackKind::Audio);
         Self {
-            schema_version: 2,
+            schema_version: 3,
             id: new_id("proj"),
             name: name.into(),
             settings: ProjectSettings::default(),
@@ -56,6 +58,7 @@ impl Project {
             in_point_us: None,
             out_point_us: None,
             use_proxies: false,
+            transcripts: Vec::new(),
             selected_clip_ids: Vec::new(),
             revision: 0,
         }
@@ -141,6 +144,26 @@ pub struct MediaAsset {
     pub fps: f64,
     pub has_audio: bool,
     pub sample_rate: u32,
+    #[serde(default)]
+    pub codec: Option<String>,
+    #[serde(default)]
+    pub pix_fmt: Option<String>,
+    #[serde(default)]
+    pub bit_depth: Option<u8>,
+    #[serde(default)]
+    pub color_space: Option<String>,
+    #[serde(default)]
+    pub is_vfr: bool,
+    #[serde(default)]
+    pub audio_channels: u8,
+    #[serde(default)]
+    pub file_size_bytes: u64,
+    #[serde(default)]
+    pub has_alpha: bool,
+    #[serde(default)]
+    pub offline: bool,
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 impl MediaAsset {
@@ -182,6 +205,8 @@ pub struct Track {
     pub gain: f32,
     #[serde(default)]
     pub pan: f32,
+    #[serde(default)]
+    pub eq: TrackEq,
     pub clips: Vec<Clip>,
 }
 
@@ -199,6 +224,7 @@ impl Track {
             sync_lock: true,
             gain: 1.0,
             pan: 0.0,
+            eq: TrackEq::default(),
             clips: Vec::new(),
         }
     }
@@ -206,6 +232,16 @@ impl Track {
     pub fn sort_clips(&mut self) {
         self.clips.sort_by_key(|c| c.timeline_start_us);
     }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default)]
+pub struct TrackEq {
+    /// Low shelf (~120 Hz) in dB (-12..+12)
+    pub low_db: f32,
+    /// Mid bell (~1.2 kHz) in dB (-12..+12)
+    pub mid_db: f32,
+    /// High shelf (~8 kHz) in dB (-12..+12)
+    pub high_db: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -217,9 +253,95 @@ pub enum BlendMode {
     Screen,
     Overlay,
     Add,
+    SoftLight,
+    Difference,
+}
+
+#[derive(PartialEq, Debug, Clone, Copy, Serialize, Deserialize, Default)]
+pub struct CropProps {
+    /// Normalized crop insets 0.0..0.5
+    pub left: f32,
+    pub right: f32,
+    pub top: f32,
+    pub bottom: f32,
+    /// Edge feather 0.0..0.25
+    pub feather: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionKind {
+    CrossDissolve,
+    DipToBlack,
+    DipToWhite,
+    WipeLeft,
+    WipeRight,
+    WipeUp,
+    WipeDown,
+    PushLeft,
+    Zoom,
+}
+
+#[derive(PartialEq, Debug, Clone, Serialize, Deserialize)]
+pub struct ClipTransition {
+    pub kind: TransitionKind,
+    pub duration_us: TimeUs,
+}
+
+#[derive(PartialEq, Debug, Clone, Serialize, Deserialize)]
+pub struct TextStyle {
+    pub font_size: f32,
+    pub color: String,
+    pub bg_color: String,
+    pub bg_opacity: f32,
+    pub stroke_width: f32,
+    /// "left" | "center" | "right"
+    pub align: String,
+    /// Normalized Y position (0.0 top .. 1.0 bottom, default 0.84 for captions, 0.50 for titles)
+    pub position_y: f32,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            font_size: 44.0,
+            color: "#F2F4F8".into(),
+            bg_color: "#0E0F11".into(),
+            bg_opacity: 0.62,
+            stroke_width: 1.5,
+            align: "center".into(),
+            position_y: 0.84,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranscriptWord {
+    pub text: String,
+    pub start_us: TimeUs,
+    pub end_us: TimeUs,
+    #[serde(default)]
+    pub filler: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranscriptSegment {
+    pub id: String,
+    pub speaker: String,
+    pub start_us: TimeUs,
+    pub end_us: TimeUs,
+    pub text: String,
+    #[serde(default)]
+    pub asset_id: Option<String>,
+    #[serde(default)]
+    pub clip_id: Option<String>,
+    #[serde(default)]
+    pub has_filler: bool,
+    #[serde(default)]
+    pub words: Vec<TranscriptWord>,
+}
+
+#[derive(PartialEq, Debug, Clone, Serialize, Deserialize)]
 pub struct Clip {
     pub id: String,
     pub asset_id: String,
@@ -241,11 +363,19 @@ pub struct Clip {
     #[serde(default)]
     pub label_color: Option<String>,
     pub transform: Transform,
+    #[serde(default)]
+    pub crop: CropProps,
+    #[serde(default)]
+    pub transition_in: Option<ClipTransition>,
+    #[serde(default)]
+    pub transition_out: Option<ClipTransition>,
     pub color: ColorGrade,
     pub audio: AudioProps,
     pub effects: Vec<Effect>,
     pub keyframes: BTreeMap<String, Vec<Keyframe>>,
     pub text: Option<String>,
+    #[serde(default)]
+    pub text_style: Option<TextStyle>,
 }
 
 impl Clip {
@@ -269,11 +399,15 @@ impl Clip {
             linked_clip_id: None,
             label_color: None,
             transform: Transform::default(),
+            crop: CropProps::default(),
+            transition_in: None,
+            transition_out: None,
             color: ColorGrade::default(),
             audio: AudioProps::default(),
             effects: Vec::new(),
             keyframes: BTreeMap::new(),
             text: None,
+            text_style: None,
         }
     }
 
@@ -334,7 +468,7 @@ impl Clip {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(PartialEq, Debug, Clone, Serialize, Deserialize)]
 pub struct Transform {
     /// Normalized translation (-1.0..1.0 relative to canvas dimensions; 0.0 = centered).
     pub x: f32,
@@ -366,7 +500,7 @@ impl Default for Transform {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(PartialEq, Debug, Clone, Serialize, Deserialize)]
 pub struct ColorGrade {
     /// Exposure adjustment in EV (-2.0..2.0).
     pub exposure: f32,
@@ -425,7 +559,7 @@ impl Default for ColorGrade {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(PartialEq, Debug, Clone, Serialize, Deserialize)]
 pub struct AudioProps {
     /// Linear gain (1.0 = 0 dB, 0.0 = silent, 2.0 = +6 dB).
     pub gain: f32,
@@ -448,7 +582,7 @@ impl Default for AudioProps {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(PartialEq, Debug, Clone, Serialize, Deserialize)]
 pub struct Effect {
     pub id: String,
     pub kind: String,
@@ -466,7 +600,7 @@ pub enum Easing {
     Hold,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(PartialEq, Debug, Clone, Serialize, Deserialize)]
 pub struct Keyframe {
     pub time_us: TimeUs,
     pub value: f32,

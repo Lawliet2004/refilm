@@ -32,7 +32,8 @@ pub enum CoreError {
 }
 
 pub struct ProjectStore {
-    project: Project,
+    pub(crate) project: Project,
+    pub review: crate::ReviewState,
     undo_stack: Vec<(Project, String)>,
     redo_stack: Vec<(Project, String)>,
     current_label: String,
@@ -44,6 +45,7 @@ impl ProjectStore {
     pub fn new(project: Project) -> Self {
         Self {
             project,
+            review: crate::ReviewState::default(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             current_label: "New Project".into(),
@@ -108,7 +110,18 @@ impl ProjectStore {
 
     pub fn load_from_file(path: impl AsRef<Path>) -> Result<Self, CoreError> {
         let raw = fs::read_to_string(path)?;
-        let project: Project = serde_json::from_str(&raw)?;
+        let mut project: Project = serde_json::from_str(&raw)?;
+        for asset in &mut project.assets {
+            asset.offline = !Path::new(&asset.path).is_file();
+        }
+        if project.settings.width == 0
+            || project.settings.height == 0
+            || project.settings.fps <= 0.0
+        {
+            return Err(CoreError::InvalidOperation(
+                "Invalid sequence settings".into(),
+            ));
+        }
         Ok(Self::new(project))
     }
 
@@ -119,7 +132,13 @@ impl ProjectStore {
                 fs::create_dir_all(parent)?;
             }
         }
-        fs::write(path, json)?;
+        // A failed write must leave the previous cut intact.
+        let path = path.as_ref();
+        let tmp = path.with_file_name(new_id(".refilm-save"));
+        if let Err(error) = fs::write(&tmp, json).and_then(|_| fs::rename(&tmp, path)) {
+            let _ = fs::remove_file(tmp);
+            return Err(error.into());
+        }
         Ok(())
     }
 
@@ -159,7 +178,11 @@ impl ProjectStore {
             .collect()
     }
 
-    pub fn restore_checkpoint(&mut self, name: &str, origin: CommandOrigin) -> Result<u64, CoreError> {
+    pub fn restore_checkpoint(
+        &mut self,
+        name: &str,
+        origin: CommandOrigin,
+    ) -> Result<u64, CoreError> {
         let snap = self
             .checkpoints
             .get(name)
@@ -212,10 +235,28 @@ impl ProjectStore {
     ) -> Result<CommandResult, CoreError> {
         let summary = cmd.summary();
         let undoable = cmd.is_undoable();
+        // Scrubbing and selection do not change the cut, invalidate a proposal,
+        // allocate a full project snapshot or consume an undo step.
+        if !undoable {
+            apply_command(&mut self.project, cmd, &mut Vec::new())?;
+            return Ok(CommandResult {
+                revision: self.project.revision,
+                created_ids: vec![],
+                summary,
+            });
+        }
         let mut working = self.project.clone();
         let mut created_ids = Vec::new();
 
         apply_command(&mut working, cmd, &mut created_ids)?;
+        for track in self.project.tracks.iter().filter(|t| t.locked) {
+            if working
+                .find_track(&track.id)
+                .is_none_or(|t| t.clips != track.clips)
+            {
+                return Err(CoreError::TrackLocked(track.name.clone()));
+            }
+        }
 
         if undoable {
             self.push_undo_snapshot();
@@ -234,6 +275,14 @@ impl ProjectStore {
             created_ids,
             summary,
         })
+    }
+
+    pub(crate) fn commit_review(&mut self, project: Project, label: String) {
+        self.push_undo_snapshot();
+        self.redo_stack.clear();
+        self.project = project;
+        self.current_label = label.clone();
+        self.record_activity(CommandOrigin::AiAgent, label);
     }
 
     fn push_undo_snapshot(&mut self) {
@@ -267,6 +316,17 @@ fn apply_command(
                 project.name = n;
             }
             if let Some(s) = settings {
+                if s.width == 0
+                    || s.height == 0
+                    || s.width > 8192
+                    || s.height > 8192
+                    || !(1.0..=240.0).contains(&s.fps)
+                    || !(8000..=192000).contains(&s.sample_rate)
+                {
+                    return Err(CoreError::InvalidOperation(
+                        "Invalid resolution, frame rate or sample rate".into(),
+                    ));
+                }
                 project.settings = s;
             }
         }
@@ -332,15 +392,25 @@ fn apply_command(
             source_in_us,
             duration_us,
             text,
+            text_style,
+            audio,
         } => {
-            let (default_name, default_dur) = if asset_id == "title" || asset_id == "subtitle" {
-                ("Title".to_string(), 3 * US_PER_SEC)
-            } else {
-                let asset = project
-                    .find_asset(&asset_id)
-                    .ok_or_else(|| CoreError::AssetNotFound(asset_id.clone()))?;
-                (asset.name.clone(), asset.duration_us.max(US_PER_SEC))
-            };
+            let (default_name, default_dur) =
+                if asset_id == "title" || asset_id == "subtitle" || asset_id == "adjustment" {
+                    let lbl = if asset_id == "adjustment" {
+                        "Adjustment Layer"
+                    } else if asset_id == "subtitle" {
+                        "Caption"
+                    } else {
+                        "Title"
+                    };
+                    (lbl.to_string(), 3 * US_PER_SEC)
+                } else {
+                    let asset = project
+                        .find_asset(&asset_id)
+                        .ok_or_else(|| CoreError::AssetNotFound(asset_id.clone()))?;
+                    (asset.name.clone(), asset.duration_us.max(US_PER_SEC))
+                };
             let track = project
                 .find_track_mut(&track_id)
                 .ok_or_else(|| CoreError::TrackNotFound(track_id))?;
@@ -359,6 +429,10 @@ fn apply_command(
                 dur,
             );
             clip.text = text;
+            clip.text_style = text_style;
+            if let Some(audio) = audio {
+                clip.audio = audio;
+            }
             created_ids.push(clip.id.clone());
             track.clips.push(clip);
             track.sort_clips();
@@ -448,9 +522,10 @@ fn apply_command(
             if let Some(delta) = delta_in_us {
                 let c = &mut track.clips[ci];
                 let clamped_delta = delta
-                    .max(-c.source_in_us)
+                    .max(-((c.source_in_us as f64 / c.speed).floor() as TimeUs))
+                    .max(-c.timeline_start_us)
                     .min(c.duration_us - MIN_CLIP_DURATION_US);
-                c.source_in_us += clamped_delta;
+                c.source_in_us += (clamped_delta as f64 * c.speed).round() as TimeUs;
                 c.timeline_start_us = (c.timeline_start_us + clamped_delta).max(0);
                 c.duration_us -= clamped_delta;
             }
@@ -498,7 +573,8 @@ fn apply_command(
             }
             let left_dur = at_timeline_us - left.timeline_start_us;
             let right_dur = left.duration_us - left_dur;
-            let right_src_in = left.source_in_us + ((left_dur as f64) * left.speed).round() as TimeUs;
+            let right_src_in =
+                left.source_in_us + ((left_dur as f64) * left.speed).round() as TimeUs;
 
             let mut right = left.clone();
             right.id = new_id("clp");
@@ -516,6 +592,10 @@ fn apply_command(
                 kfs.retain(|kf| kf.time_us <= left_dur);
             }
 
+            left.transition_out = None;
+            right.transition_in = None;
+            left.audio.fade_out_us = 0;
+            right.audio.fade_in_us = 0;
             left.duration_us = left_dur;
             created_ids.push(right.id.clone());
             track.clips.push(right);
@@ -744,8 +824,8 @@ fn apply_command(
             };
             let track = &mut project.tracks[ti];
             let min_delta = -(track.clips[li].duration_us - MIN_CLIP_DURATION_US);
-            let max_delta = (track.clips[ri].duration_us - MIN_CLIP_DURATION_US)
-                .min(TimeUs::MAX / 4);
+            let max_delta =
+                (track.clips[ri].duration_us - MIN_CLIP_DURATION_US).min(TimeUs::MAX / 4);
             let clamped = delta_us
                 .max(min_delta)
                 .max(-track.clips[ri].source_in_us)
@@ -899,11 +979,225 @@ fn apply_command(
             track.clips.push(clip);
             track.sort_clips();
         }
+        Command::RelinkMedia { asset_id, new_path } => {
+            let asset = project
+                .assets
+                .iter_mut()
+                .find(|a| a.id == asset_id)
+                .ok_or_else(|| CoreError::AssetNotFound(asset_id))?;
+            asset.path = new_path;
+            asset.offline = false;
+            asset.offline = false;
+        }
+        Command::UpdateClipCrop { clip_id, crop } => {
+            let clip = project
+                .find_clip_mut(&clip_id)
+                .ok_or_else(|| CoreError::ClipNotFound(clip_id))?;
+            clip.crop = crop;
+        }
+        Command::SetClipTransition {
+            clip_id,
+            edge,
+            transition,
+        } => {
+            let clip = project
+                .find_clip_mut(&clip_id)
+                .ok_or_else(|| CoreError::ClipNotFound(clip_id))?;
+            if edge == "out" {
+                clip.transition_out = transition;
+            } else {
+                clip.transition_in = transition;
+            }
+        }
+        Command::UpdateClipText {
+            clip_id,
+            text,
+            style,
+        } => {
+            let clip = project
+                .find_clip_mut(&clip_id)
+                .ok_or_else(|| CoreError::ClipNotFound(clip_id))?;
+            if text.is_some() {
+                clip.text = text;
+            }
+            if style.is_some() {
+                clip.text_style = style;
+            }
+        }
+        Command::UpdateEffect {
+            clip_id,
+            effect_id,
+            enabled,
+            params,
+        } => {
+            let clip = project
+                .find_clip_mut(&clip_id)
+                .ok_or_else(|| CoreError::ClipNotFound(clip_id))?;
+            if let Some(fx) = clip.effects.iter_mut().find(|e| e.id == effect_id) {
+                if let Some(en) = enabled {
+                    fx.enabled = en;
+                }
+                if let Some(p) = params {
+                    fx.params = p;
+                }
+            }
+        }
+        Command::SlideClip { clip_id, delta_us } => {
+            let mut loc: Option<(usize, usize)> = None;
+            for (ti, track) in project.tracks.iter().enumerate() {
+                if let Some(ci) = track.clips.iter().position(|c| c.id == clip_id) {
+                    if track.locked {
+                        return Err(CoreError::TrackLocked(track.id.clone()));
+                    }
+                    loc = Some((ti, ci));
+                    break;
+                }
+            }
+            let Some((ti, ci)) = loc else {
+                return Err(CoreError::ClipNotFound(clip_id));
+            };
+            let track = &mut project.tracks[ti];
+            let mut clamped = delta_us;
+            if clamped < 0 {
+                let min_start = -track.clips[ci].timeline_start_us;
+                clamped = clamped.max(min_start);
+                if ci > 0 {
+                    let prev_min = -(track.clips[ci - 1].duration_us - MIN_CLIP_DURATION_US);
+                    clamped = clamped.max(prev_min);
+                }
+            } else if clamped > 0 && ci + 1 < track.clips.len() {
+                let next_max = track.clips[ci + 1].duration_us - MIN_CLIP_DURATION_US;
+                clamped = clamped.min(next_max);
+            }
+            let old_start = track.clips[ci].timeline_start_us;
+            let old_end = track.clips[ci].timeline_end_us();
+            track.clips[ci].timeline_start_us = (old_start + clamped).max(0);
+            if ci > 0 && (track.clips[ci - 1].timeline_end_us() - old_start).abs() <= 50_000 {
+                track.clips[ci - 1].duration_us =
+                    (track.clips[ci - 1].duration_us + clamped).max(MIN_CLIP_DURATION_US);
+            }
+            if ci + 1 < track.clips.len()
+                && (track.clips[ci + 1].timeline_start_us - old_end).abs() <= 50_000
+            {
+                let next = &mut track.clips[ci + 1];
+                next.timeline_start_us = (next.timeline_start_us + clamped).max(0);
+                next.source_in_us = (next.source_in_us + clamped).max(0);
+                next.duration_us = (next.duration_us - clamped).max(MIN_CLIP_DURATION_US);
+            }
+            track.sort_clips();
+        }
+        Command::LinkClips {
+            clip_a_id,
+            clip_b_id,
+        } => {
+            if let Some(a) = project.find_clip_mut(&clip_a_id) {
+                a.linked_clip_id = Some(clip_b_id.clone());
+            }
+            if let Some(b) = project.find_clip_mut(&clip_b_id) {
+                b.linked_clip_id = Some(clip_a_id);
+            }
+        }
+        Command::UnlinkClip { clip_id } => {
+            let partner = project
+                .find_clip(&clip_id)
+                .and_then(|(_, c)| c.linked_clip_id.clone());
+            if let Some(c) = project.find_clip_mut(&clip_id) {
+                c.linked_clip_id = None;
+            }
+            if let Some(pid) = partner {
+                if let Some(p) = project.find_clip_mut(&pid) {
+                    p.linked_clip_id = None;
+                }
+            }
+        }
+        Command::LiftRange {
+            start_us,
+            end_us,
+            track_ids,
+        } => {
+            apply_range_cut(project, start_us, end_us, &track_ids, false)?;
+        }
+        Command::ExtractRange {
+            start_us,
+            end_us,
+            track_ids,
+        } => {
+            apply_range_cut(project, start_us, end_us, &track_ids, true)?;
+        }
+        Command::SetTrackEq { track_id, eq } => {
+            let track = project
+                .find_track_mut(&track_id)
+                .ok_or_else(|| CoreError::TrackNotFound(track_id))?;
+            track.eq = eq;
+        }
+        Command::SetTranscript { segments } => {
+            project.transcripts = segments;
+        }
         Command::Batch { commands, .. } => {
             for sub in commands {
                 apply_command(project, sub, created_ids)?;
             }
         }
+    }
+    Ok(())
+}
+
+fn apply_range_cut(
+    project: &mut Project,
+    start_us: TimeUs,
+    end_us: TimeUs,
+    track_ids: &[String],
+    ripple: bool,
+) -> Result<(), CoreError> {
+    let s = start_us.max(0);
+    let e = end_us.max(s);
+    let span = e - s;
+    if span <= 0 {
+        return Err(CoreError::InvalidOperation(
+            "range end must be strictly after start".into(),
+        ));
+    }
+    for track in &mut project.tracks {
+        if track.locked {
+            continue;
+        }
+        if !track_ids.is_empty() && !track_ids.iter().any(|id| id == &track.id) {
+            continue;
+        }
+        let mut rebuilt = Vec::with_capacity(track.clips.len() + 2);
+        for mut c in track.clips.drain(..) {
+            let cs = c.timeline_start_us;
+            let ce = c.timeline_end_us();
+            if ce <= s {
+                rebuilt.push(c);
+            } else if cs >= e {
+                if ripple {
+                    c.timeline_start_us = (cs - span).max(0);
+                }
+                rebuilt.push(c);
+            } else if cs < s && ce > e {
+                let right_offset = e - cs;
+                let mut right = c.clone();
+                right.id = new_id("clp");
+                right.timeline_start_us = if ripple { s } else { e };
+                right.source_in_us += ((right_offset as f64) * c.speed).round() as TimeUs;
+                right.duration_us = ce - e;
+                c.duration_us = s - cs;
+                rebuilt.push(c);
+                rebuilt.push(right);
+            } else if cs < s {
+                c.duration_us = (s - cs).max(MIN_CLIP_DURATION_US);
+                rebuilt.push(c);
+            } else if ce > e {
+                let delta = e - cs;
+                c.timeline_start_us = if ripple { s } else { e };
+                c.source_in_us += ((delta as f64) * c.speed).round() as TimeUs;
+                c.duration_us = (ce - e).max(MIN_CLIP_DURATION_US);
+                rebuilt.push(c);
+            }
+        }
+        track.clips = rebuilt;
+        track.sort_clips();
     }
     Ok(())
 }
