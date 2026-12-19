@@ -306,6 +306,10 @@ pub(super) async fn render_adjustment(
     target.keyframes = clip.keyframes;
     target.text = clip.text;
     target.text_style = clip.text_style;
+    target.effects = clip.effects;
+    target.blend_mode = clip.blend_mode;
+    target.transition_in = clip.transition_in;
+    target.transition_out = clip.transition_out;
     let comp = state.session.compositor.clone();
     let bytes = tokio::task::spawn_blocking(move || {
         let frame = comp

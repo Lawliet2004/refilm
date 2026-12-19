@@ -33,6 +33,7 @@ import type {
   Project,
   ToastItem,
   ToolId,
+  TrackKind,
 } from "../types";
 
 export type Edit = Record<string, unknown>;
@@ -141,6 +142,7 @@ interface StudioState {
   removingAsset: string | null;
   busyAsset: string | null;
   hardwareModalOpen: boolean;
+  clipboard: { clip: Clip; trackId: string; trackKind: TrackKind }[];
   init: () => Promise<void>;
   load: (p: Project, projectPath?: string | null, keepSession?: boolean) => Promise<void>;
   setProjectFromEvent: (p: Project) => void;
@@ -246,7 +248,7 @@ export function flushRecovery() {
 function remember(projectPath: string | null) {
   window.clearTimeout(saveTimer);
   useStudioStore.setState({ diskState: "saving", projectPath });
-  saveTimer = window.setTimeout(flushRecovery, 180);
+  saveTimer = window.setTimeout(flushRecovery, desktop ? 1500 : 180);
 }
 export const useStudioStore = create<StudioState>((set, get) => ({
   liveClip: null,
@@ -300,6 +302,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   removingAsset: null,
   busyAsset: null,
   hardwareModalOpen: false,
+  clipboard: [],
   init: async () => {
     return (boot ??= (async () => {
       try {

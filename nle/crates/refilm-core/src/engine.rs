@@ -355,11 +355,56 @@ fn apply_command(
             project.tracks.push(track);
         }
         Command::RemoveTrack { track_id } => {
-            let before = project.tracks.len();
-            project.tracks.retain(|t| t.id != track_id);
-            if project.tracks.len() == before {
-                return Err(CoreError::TrackNotFound(track_id));
+            if project.tracks.len() <= 1 {
+                return Err(CoreError::InvalidOperation(
+                    "Cannot remove the last remaining track".into(),
+                ));
             }
+            let Some(pos) = project.tracks.iter().position(|t| t.id == track_id) else {
+                return Err(CoreError::TrackNotFound(track_id));
+            };
+            if project.tracks[pos].locked {
+                return Err(CoreError::InvalidOperation(format!(
+                    "Unlock {} before removing it",
+                    project.tracks[pos].name
+                )));
+            }
+            project.tracks.remove(pos);
+        }
+        Command::RenameTrack { track_id, name } => {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return Err(CoreError::InvalidOperation(
+                    "Track name cannot be empty".into(),
+                ));
+            }
+            let track = project
+                .find_track_mut(&track_id)
+                .ok_or_else(|| CoreError::TrackNotFound(track_id))?;
+            track.name = trimmed.to_string();
+        }
+        Command::ReorderTrack {
+            track_id,
+            new_index,
+        } => {
+            let Some(pos) = project.tracks.iter().position(|t| t.id == track_id) else {
+                return Err(CoreError::TrackNotFound(track_id));
+            };
+            let track = project.tracks.remove(pos);
+            let clamped = new_index.min(project.tracks.len());
+            project.tracks.insert(clamped, track);
+        }
+        Command::RenameClip { clip_id, name } => {
+            let trimmed = name.trim();
+            if trimmed.is_empty() {
+                return Err(CoreError::InvalidOperation(
+                    "Clip name cannot be empty".into(),
+                ));
+            }
+            let clip = project
+                .find_clip_mut(&clip_id)
+                .ok_or_else(|| CoreError::ClipNotFound(clip_id))?;
+            clip.name = trimmed.to_string();
         }
         Command::SetTrackFlags {
             track_id,

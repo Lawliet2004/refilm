@@ -654,6 +654,47 @@
   background: var(--accent-soft);
   border-color: var(--accent-border-rgba);
 }
+.track-toggle--danger:hover:not(:disabled) {
+  color: var(--err);
+  background: var(--err-bg);
+  border-color: var(--err);
+}
+.track-toggle:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.track-delete-dialog {
+  width: min(420px, calc(100vw - 32px));
+  padding: var(--space-4);
+  background: var(--bg-3);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 16px 48px var(--overlay-strong);
+}
+.track-delete-dialog::backdrop {
+  background: var(--overlay);
+}
+.track-delete-dialog__head {
+  margin-bottom: var(--space-2);
+}
+.track-delete-dialog__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.track-delete-dialog__body {
+  margin: 0 0 var(--space-3);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+.track-delete-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
 
 /* 锁定 / 静音：泳道变淡；锁定仍可点选查看，但编辑手势由组件拦截；隐藏：片段不渲染 */
 .timeline-track--locked .timeline-track__lane,

@@ -5,6 +5,7 @@ import { msg, tr, useLocale } from "../../i18n";
     空白点击 = 取消选中；右键 = 上下文菜单。 */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ArrowRightLeft, Film, Music, Type, Lock, Unlock, Volume2, VolumeX, Eye, EyeOff, Trash2, Link2 } from "lucide-react";
 import type { Clip, Rational, Track } from "../../types/api";
 import { useEditor } from "../../store/editor";
@@ -12,6 +13,7 @@ import { selectedClipIds, selectTimelineClip } from "../../store/timelineSelecti
 import { getLatestState, runCommand } from "../../store/actions";
 import { applyTransition, closeGapBeforeClip, trimClip, insertClipAutoTrack, insertClipFromDrop, moveClip, removeEffect, resolveInsertStart, splitClip, updateTrack } from "../../store/clipEdit";
 import { ClipContextMenu, type CtxTarget } from "../ClipContextMenu";
+import { useTrackDelete } from "../TrackDeleteModal";
 import {
   clipStartSecs,
   clipEndSecs,
@@ -122,6 +124,19 @@ export const TrackRow = memo(function TrackRow({
   const [trim, setTrim] = useState<TrimState | null>(null);
   const [trimShape, setTrimShape] = useState<{ clipId: string; shape: TrimShape } | null>(null);
   const [menuTarget, setMenuTarget] = useState<CtxTarget | null>(null);
+  const [trackMenu, setTrackMenu] = useState<{ x: number; y: number } | null>(null);
+  const { requestDeleteTrack, confirmDialog, deleting } = useTrackDelete(state, dispatch);
+  useEffect(() => {
+    if (!trackMenu) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setTrackMenu(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [trackMenu]);
   const [dropOver, setDropOver] = useState(false);
   const [dropAt, setDropAt] = useState<number | null>(null);
   const [sourceDurations, setSourceDurations] = useState<Record<string, number | null>>({});
@@ -642,7 +657,15 @@ export const TrackRow = memo(function TrackRow({
     <div
       className={`timeline-track${locked ? " timeline-track--locked" : ""}${muted ? " timeline-track--muted" : ""}${hidden ? " timeline-track--hidden" : ""}`}
     >
-      <div className="timeline-track__label" title={displayName}>
+      <div
+        className="timeline-track__label"
+        title={displayName}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setTrackMenu({ x: e.clientX, y: e.clientY });
+        }}
+      >
         <span className={`timeline-track__kind timeline-track__kind--${isAudio ? "audio" : isText ? "text" : "video"}`}>
           {isAudio ? <Music size={11} /> : isText ? <Type size={11} /> : <Film size={11} />}
         </span>
@@ -683,6 +706,19 @@ export const TrackRow = memo(function TrackRow({
             title={hidden ? tr("显示轨道") : tr("隐藏轨道")}
           >
             {hidden ? <EyeOff size={13} /> : <Eye size={13} />}
+          </button>
+          <button
+            type="button"
+            className="track-toggle track-toggle--danger"
+            disabled={locked || agentLocked || deleting}
+            onClick={(e) => {
+              e.stopPropagation();
+              requestDeleteTrack(track, displayName);
+            }}
+            aria-label={tr("删除轨道 {0}", track.id)}
+            title={locked ? tr("请先解锁轨道后再删除") : agentLocked ? tr("Agent 正在编辑") : tr("删除轨道")}
+          >
+            <Trash2 size={13} />
           </button>
         </div>
       </div>
@@ -923,6 +959,36 @@ export const TrackRow = memo(function TrackRow({
       {menuTarget ? (
         <ClipContextMenu target={menuTarget} onClose={() => setMenuTarget(null)} dispatch={dispatch} />
       ) : null}
+      {trackMenu ? createPortal(
+        <>
+          <div className="ctx-menu__backdrop" onClick={() => setTrackMenu(null)} onContextMenu={(e) => { e.preventDefault(); setTrackMenu(null); }} />
+          <div
+            className="ctx-menu"
+            role="menu"
+            style={{
+              left: Math.max(8, Math.min(trackMenu.x, window.innerWidth - 196)),
+              top: Math.max(8, Math.min(trackMenu.y, window.innerHeight - 60)),
+            }}
+          >
+            <div className="ctx-menu__label">{displayName}</div>
+            <button
+              type="button"
+              role="menuitem"
+              className="ctx-menu__item ctx-menu__item--danger"
+              disabled={locked || agentLocked || deleting}
+              onClick={() => {
+                setTrackMenu(null);
+                requestDeleteTrack(track, displayName);
+              }}
+            >
+              <Trash2 size={14} />
+              <span>{locked ? tr("请先解锁轨道后再删除") : tr("删除轨道")}</span>
+            </button>
+          </div>
+        </>,
+        document.body,
+      ) : null}
+      {confirmDialog}
     </div>
   );
 });

@@ -34,6 +34,18 @@ pub enum Command {
     RemoveTrack {
         track_id: String,
     },
+    RenameTrack {
+        track_id: String,
+        name: String,
+    },
+    ReorderTrack {
+        track_id: String,
+        new_index: usize,
+    },
+    RenameClip {
+        clip_id: String,
+        name: String,
+    },
     SetTrackFlags {
         track_id: String,
         muted: Option<bool>,
@@ -253,6 +265,9 @@ impl Command {
             Command::RemoveMedia { asset_id } => format!("Remove media {asset_id}"),
             Command::AddTrack { name, .. } => format!("Add track '{name}'"),
             Command::RemoveTrack { track_id } => format!("Remove track {track_id}"),
+            Command::RenameTrack { name, .. } => format!("Rename track to '{name}'"),
+            Command::ReorderTrack { track_id, .. } => format!("Reorder track {track_id}"),
+            Command::RenameClip { name, .. } => format!("Rename clip to '{name}'"),
             Command::SetTrackFlags { track_id, .. } => format!("Update track {track_id}"),
             Command::AddClip {
                 asset_id, track_id, ..

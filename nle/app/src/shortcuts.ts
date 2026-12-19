@@ -1,5 +1,15 @@
 import { tools } from "./components/panels/TimelinePanel";
-import { duplicate, mark, remove, split, zoom } from "./engine/actions";
+import {
+  copySelection,
+  cutSelection,
+  duplicate,
+  mark,
+  pasteAttributes,
+  pasteClips,
+  remove,
+  split,
+  zoom,
+} from "./engine/actions";
 import { duration, SECOND } from "./engine/demoProject";
 import { patch, studio, toolProject } from "./store/useStudioStore";
 
@@ -68,6 +78,10 @@ export const commands: Shortcut[] = [
   cmd("M", "Add marker", mark),
   cmd("F", "Full screen", () => window.dispatchEvent(new Event("refilm-fullscreen"))),
   cmd("Ctrl K", "Split at playhead", () => split()),
+  cmd("Ctrl C", "Copy selection", () => copySelection()),
+  cmd("Ctrl X", "Cut selection", () => cutSelection()),
+  cmd("Ctrl V", "Paste at playhead", () => pasteClips()),
+  cmd("Ctrl Shift V", "Paste attributes", () => pasteAttributes()),
   cmd("Ctrl D", "Duplicate clip", () => duplicate()),
   cmd("Delete", "Delete selection", () => remove()),
   cmd("Shift Delete", "Ripple delete", () => remove(true)),

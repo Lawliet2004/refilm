@@ -2,8 +2,8 @@ import type { Edit } from "../store/useStudioStore";
 import type { Clip, ColorGrade, Transform } from "../types";
 import { clamp } from "./demoProject";
 
-type Section = "transform" | "color";
-type Values = Partial<Transform> | Partial<ColorGrade>;
+type Section = "transform" | "color" | "audio";
+type Values = Partial<Transform> | Partial<ColorGrade> | Partial<Clip["audio"]>;
 
 // An animated parameter must be edited on its curve. Editing only its fallback
 // value would leave the preview unchanged as soon as the first keyframe exists.

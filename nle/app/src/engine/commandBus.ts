@@ -144,29 +144,66 @@ export function toRustCommand(
       const hasFlag = "muted" in command || "solo" in command || "locked" in command || "visible" in command;
       const hasAudio =
         "gain" in command || "pan" in command || "targeted" in command || "sync_lock" in command;
-      if (hasFlag && !hasAudio) {
-        return {
+      const hasName = typeof command.name === "string" && command.name.trim().length > 0;
+      const parts: Record<string, unknown>[] = [];
+      if (hasName) {
+        parts.push({ type: "rename_track", track_id: trackId, name: String(command.name).trim() });
+      }
+      if (hasFlag) {
+        parts.push({
           type: "set_track_flags",
           track_id: trackId,
           muted: typeof command.muted === "boolean" ? command.muted : null,
           solo: typeof command.solo === "boolean" ? command.solo : null,
           locked: typeof command.locked === "boolean" ? command.locked : null,
           visible: typeof command.visible === "boolean" ? command.visible : null,
-        };
+        });
       }
       if (hasAudio) {
-        return {
+        parts.push({
           type: "set_track_audio",
           track_id: trackId,
           gain: typeof command.gain === "number" ? command.gain : null,
           pan: typeof command.pan === "number" ? command.pan : null,
           targeted: typeof command.targeted === "boolean" ? command.targeted : null,
           sync_lock: typeof command.sync_lock === "boolean" ? command.sync_lock : null,
-        };
+        });
       }
-      // UI-only properties (height_preset, collapsed) stay local
+      if (parts.length === 1) return parts[0];
+      if (parts.length > 1) return { type: "batch", label: "Update track", commands: parts };
       return null;
     }
+
+    case "remove_track":
+      return { type: "remove_track", track_id: String(command.track_id ?? "") };
+
+    case "rename_track":
+      return {
+        type: "rename_track",
+        track_id: String(command.track_id ?? ""),
+        name: String(command.name ?? "").trim(),
+      };
+
+    case "reorder_track":
+      return {
+        type: "reorder_track",
+        track_id: String(command.track_id ?? ""),
+        new_index: Math.max(0, Math.round(Number(command.new_index ?? 0))),
+      };
+
+    case "rename_clip":
+      return {
+        type: "rename_clip",
+        clip_id: String(command.clip_id ?? ""),
+        name: String(command.name ?? "").trim(),
+      };
+
+    case "set_clip_label":
+      return {
+        type: "set_clip_label",
+        clip_id: String(command.clip_id ?? ""),
+        label_color: typeof command.label_color === "string" ? command.label_color : null,
+      };
 
     case "set_track_flags":
     case "set_track_audio":
@@ -496,9 +533,45 @@ function reduce(
       next.assets = next.assets.filter((a) => a.id !== command.asset_id);
       for (const t of next.tracks) t.clips = t.clips.filter((c) => c.asset_id !== command.asset_id);
       return done("Removed media");
-    case "remove_track":
+    case "remove_track": {
+      if (next.tracks.length <= 1) return fail("Cannot remove the last remaining track");
+      const before = next.tracks.length;
       next.tracks = next.tracks.filter((t) => t.id !== command.track_id);
+      if (next.tracks.length === before) return fail("Track not found", "NOT_FOUND");
       return done("Removed track");
+    }
+    case "rename_track": {
+      const name = String(command.name ?? "").trim();
+      if (!name) return fail("Track name cannot be empty");
+      const track = next.tracks.find((t) => t.id === command.track_id);
+      if (!track) return fail("Track not found", "NOT_FOUND");
+      track.name = name;
+      return done(`Renamed track to "${name}"`);
+    }
+    case "reorder_track": {
+      const idx = next.tracks.findIndex((t) => t.id === command.track_id);
+      if (idx === -1) return fail("Track not found", "NOT_FOUND");
+      const [track] = next.tracks.splice(idx, 1);
+      const target = Math.max(0, Math.min(next.tracks.length, Math.round(Number(command.new_index ?? idx))));
+      next.tracks.splice(target, 0, track);
+      return done(`Moved track ${track.name}`);
+    }
+    case "rename_clip": {
+      const name = String(command.name ?? "").trim();
+      if (!name) return fail("Clip name cannot be empty");
+      const loc = findClipLoc(String(command.clip_id ?? ""));
+      if (!loc) return fail("Clip not found", "NOT_FOUND");
+      loc.clip.name = name;
+      touched.push(loc.clip.id);
+      return done(`Renamed clip to "${name}"`);
+    }
+    case "set_clip_label": {
+      const loc = findClipLoc(String(command.clip_id ?? ""));
+      if (!loc) return fail("Clip not found", "NOT_FOUND");
+      loc.clip.label_color = typeof command.label_color === "string" ? command.label_color : null;
+      touched.push(loc.clip.id);
+      return done(`Updated label on "${loc.clip.name}"`);
+    }
     case "set_transcript":
       next.transcripts = command.segments as Project["transcripts"];
       return done("Updated transcript");

@@ -30,6 +30,7 @@ import { PropertyLinksSection } from "./inspector/PropertyLinksSection";
 import { MotionPathSection } from "./inspector/MotionPathSection";
 import { MaskTrackingSection } from "./inspector/MaskTrackingSection";
 import { ModifiedPropertiesSection } from "./inspector/ModifiedPropertiesSection";
+import { useTrackDelete } from "./TrackDeleteModal";
 import type { Clip } from "../types/api";
 
 export function Inspector() {
@@ -37,6 +38,7 @@ export function Inspector() {
   const { state, dispatch } = useEditor({ subscribeToClock: false });
   useSessionAssets();
   const { selection } = state;
+  const { requestDeleteTrack, confirmDialog, deleting } = useTrackDelete(state, dispatch);
   const project = useInteractionProject(state.project);
   if (!project) {
     return (
@@ -180,6 +182,19 @@ export function Inspector() {
           <Row k={tr("锁定")} v={track.locked ? tr("是") : tr("否")} />
           <Row k={tr("静音")} v={track.muted ? tr("是") : tr("否")} />
           <Row k={tr("可见")} v={track.visible ? tr("是") : tr("否")} />
+          <div className="inspector__subrow">
+            <span className="inspector__key">{tr("删除")}</span>
+            <button
+              type="button"
+              className="cv-btn cv-btn--sm cv-btn--danger"
+              disabled={!!track.locked || !!state.editLock || deleting}
+              title={track.locked ? tr("请先解锁轨道后再删除") : undefined}
+              onClick={() => requestDeleteTrack(track, track.id)}
+            >
+              {tr("删除轨道")}
+            </button>
+          </div>
+          {confirmDialog}
           <details className="inspector__adv">
             <summary>{tr("高级信息")}</summary>
             <Row k={tr("轨道 ID")} v={track.id} mono />

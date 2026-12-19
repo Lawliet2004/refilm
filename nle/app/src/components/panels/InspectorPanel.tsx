@@ -74,7 +74,9 @@ function Key({ clip, keys, label }: { clip: Clip; keys: string[]; label: string 
   function toggle() {
     const commands = keys.map((key) => {
       const [part, attr] = key.split(".");
-      const props = (part === "transform" ? clip.transform : clip.color) as unknown as Record<string, number>;
+      const props = (
+        part === "transform" ? clip.transform : part === "audio" ? clip.audio : clip.color
+      ) as unknown as Record<string, number>;
       return {
         type: on ? "remove_keyframe" : "set_keyframe",
         clip_id: clip.id,
@@ -160,7 +162,8 @@ function ClipProperties({ clip: c, tab }: { clip: Clip; tab: InspectorTab }) {
     studio().dispatch(propertyEdit(c, "transform", t, studio().playheadUs).command);
   const color = (color: Partial<ColorGrade>) =>
     studio().dispatch(propertyEdit(c, "color", color, studio().playheadUs).command);
-  const audio = (audio: Partial<Clip["audio"]>) => edit("update_audio", { audio });
+  const audio = (audio: Partial<Clip["audio"]>) =>
+    studio().dispatch(propertyEdit(c, "audio", audio, studio().playheadUs).command);
   const crop = c.crop ?? { left: 0, right: 0, top: 0, bottom: 0, feather: 0 };
   const textStyle = c.text_style ?? titleStyle(c.asset_id === "subtitle");
   const style = (s: Partial<TextStyle>) =>
@@ -254,8 +257,9 @@ function ClipProperties({ clip: c, tab }: { clip: Clip; tab: InspectorTab }) {
             min={0}
             max={200}
             unit="%"
-            value={c.audio.gain * 100}
+            value={kf("audio.gain", c.audio.gain) * 100}
             update={(v) => audio({ gain: v / 100 })}
+            extra={key("Gain", "audio.gain")}
           />
           <Slider
             label="Pan"

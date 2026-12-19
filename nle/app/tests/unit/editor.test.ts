@@ -279,3 +279,42 @@ it("does not report reordered native JSON fields or f32 rounding as edits", () =
   native.tracks[2].clips[0].duration_us -= 1;
   expect(reviewRows(p, native)).toEqual([{ label: "A1", detail: "Altitude.mp3 · trim" }]);
 });
+
+describe("track management, clip rename, and desktop bindings", () => {
+  it("supports renaming, reordering, and safely removing tracks", () => {
+    const p = createDemoProject();
+    const first = p.tracks[0];
+    const renamed = dispatch(p, { type: "rename_track", track_id: first.id, name: "Main Video" });
+    expect(renamed.tracks[0].name).toBe("Main Video");
+
+    const reordered = dispatch(renamed, { type: "reorder_track", track_id: first.id, new_index: 1 });
+    expect(reordered.tracks[1].id).toBe(first.id);
+
+    const removed = dispatch(reordered, { type: "remove_track", track_id: first.id });
+    expect(removed.tracks.some((t) => t.id === first.id)).toBe(false);
+
+    // Guard: cannot delete the last remaining track
+    const singleTrack = { ...removed, tracks: [removed.tracks[0]] };
+    expect(applyLocalCommand(singleTrack, { type: "remove_track", track_id: singleTrack.tracks[0].id }, []).ok).toBe(
+      false,
+    );
+  });
+
+  it("supports renaming clips and translating combined update_track payloads to Rust", () => {
+    const p = createDemoProject();
+    const clip = p.tracks[0].clips[0];
+    const renamed = dispatch(p, { type: "rename_clip", clip_id: clip.id, name: "Opening Shot" });
+    expect(renamed.tracks[0].clips[0].name).toBe("Opening Shot");
+
+    const rustCombined = toRustCommand(p, {
+      type: "update_track",
+      track_id: p.tracks[0].id,
+      name: "V1 Edited",
+      muted: true,
+      gain: 0.5,
+    });
+    expect(rustCombined?.type).toBe("batch");
+    const sub = rustCombined?.commands as Record<string, unknown>[];
+    expect(sub.map((c) => c.type)).toEqual(["rename_track", "set_track_flags", "set_track_audio"]);
+  });
+});

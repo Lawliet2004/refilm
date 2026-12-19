@@ -1,24 +1,47 @@
 import { AudioWave, Letter, SplitCut, VideoTrack } from "./ui/StudioIcons";
 import * as Context from "@radix-ui/react-context-menu";
 import {
+  ArrowDown,
+  ArrowUp,
   Bookmark,
   ChevronDown,
+  ClipboardPaste,
   Copy,
   Diamond,
   Eye,
   EyeOff,
   Film,
   Headphones,
+  Link2,
   LockKeyhole,
   LockKeyholeOpen,
   Music2,
+  Pencil,
   Plus,
+  Scissors,
   Trash2,
+  Unlink2,
   Volume2,
   VolumeX,
 } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
-import { duplicate, remove, split, toggleTrack, zoom } from "../engine/actions";
+import {
+  copySelection,
+  cutSelection,
+  detachAudio,
+  duplicate,
+  linkSelection,
+  moveTrack,
+  pasteAttributes,
+  remove,
+  removeTrack,
+  renameClip,
+  renameTrack,
+  split,
+  toggleTrack,
+  unlinkClip,
+  zoom,
+} from "../engine/actions";
 import { clamp, duration, endOf, formatSeconds, SECOND } from "../engine/demoProject";
 import { patch, studio, toolProject, useStudioStore as useStudio } from "../store/useStudioStore";
 import type { Clip, MediaAsset, Project, Track } from "../types";
@@ -128,31 +151,114 @@ function TrackHeader({ track: t, height }: { track: Track; height: number }) {
   const StateIcon = media ? (t.visible ? Eye : EyeOff) : t.muted ? VolumeX : Volume2;
   const Lock = t.locked ? LockKeyhole : LockKeyholeOpen;
   const label = (media ? (t.visible ? "Hide " : "Show ") : t.muted ? "Unmute " : "Mute ") + t.name;
+  const trackCount = useStudio((s) => s.project?.tracks.length ?? 0);
+  const preview = useStudio((s) => s.inspectingPreview);
+  const menuItems: MenuItem[] = [
+    { label: "Rename track", icon: Pencil, disabled: preview, run: () => renameTrack(t) },
+    { label: "Move track up", icon: ArrowUp, disabled: preview, run: () => moveTrack(t, -1) },
+    { label: "Move track down", icon: ArrowDown, disabled: preview, run: () => moveTrack(t, 1) },
+    null,
+    {
+      label: t.solo ? "Stop solo" : "Solo track",
+      icon: Headphones,
+      disabled: preview,
+      run: () => toggleTrack(t, "solo"),
+    },
+    {
+      label: t.targeted ? "Untarget track" : "Target track",
+      disabled: preview,
+      run: () => toggleTrack(t, "targeted"),
+    },
+    {
+      label: t.sync_lock ? "Disable sync lock" : "Enable sync lock",
+      disabled: preview,
+      run: () => toggleTrack(t, "sync_lock"),
+    },
+    {
+      label: t.locked ? "Unlock track" : "Lock track",
+      icon: LockKeyhole,
+      disabled: preview,
+      run: () => toggleTrack(t, "locked"),
+    },
+    null,
+    {
+      label: "Delete track",
+      icon: Trash2,
+      danger: true,
+      disabled: preview || t.locked || trackCount <= 1,
+      run: () => removeTrack(t),
+    },
+  ];
   return (
-    <div className={"track-info " + t.kind} style={{ height }}>
-      <span className="track-tag" title={names[t.kind] + " track"}>
-        <Icon size={16} />
-        {t.name}
-      </span>
-      <div className="track-controls">
-        <IconButton
-          label={label}
-          size="xs"
-          active={media ? !t.visible : t.muted}
-          onClick={() => toggleTrack(t, media ? "visible" : "muted")}
-        >
-          <StateIcon size={15} />
-        </IconButton>
-        <IconButton
-          label={(t.locked ? "Unlock " : "Lock ") + t.name}
-          size="xs"
-          active={t.locked}
-          onClick={() => toggleTrack(t, "locked")}
-        >
-          <Lock size={14} />
-        </IconButton>
-      </div>
-    </div>
+    <Context.Root>
+      <Context.Trigger asChild>
+        <div className={"track-info " + t.kind} style={{ height }}>
+          <span
+            className="track-tag"
+            title={names[t.kind] + " track (double-click to rename, right-click for options)"}
+            onDoubleClick={() => renameTrack(t)}
+          >
+            <Icon size={16} />
+            {t.name}
+          </span>
+          <div className="track-controls">
+            <IconButton
+              label={label}
+              size="xs"
+              active={media ? !t.visible : t.muted}
+              onClick={() => toggleTrack(t, media ? "visible" : "muted")}
+            >
+              <StateIcon size={15} />
+            </IconButton>
+            {!media && (
+              <IconButton
+                label={(t.solo ? "Stop solo " : "Solo ") + t.name}
+                size="xs"
+                active={t.solo}
+                onClick={() => toggleTrack(t, "solo")}
+              >
+                <Headphones size={14} />
+              </IconButton>
+            )}
+            <IconButton
+              label={(t.locked ? "Unlock " : "Lock ") + t.name}
+              size="xs"
+              active={t.locked}
+              onClick={() => toggleTrack(t, "locked")}
+            >
+              <Lock size={14} />
+            </IconButton>
+            <IconButton
+              label={"Delete " + t.name}
+              size="xs"
+              disabled={preview || t.locked || trackCount <= 1}
+              onClick={() => removeTrack(t)}
+            >
+              <Trash2 size={14} />
+            </IconButton>
+          </div>
+        </div>
+      </Context.Trigger>
+      <Context.Portal>
+        <Context.Content className="menu-content">
+          {menuItems.map((item, i) =>
+            item ? (
+              <Context.Item
+                key={i}
+                className={`menu-item${item.danger ? " danger" : ""}`}
+                disabled={item.disabled}
+                onSelect={() => void item.run()}
+              >
+                {item.icon && <item.icon size={15} />}
+                <span>{item.label}</span>
+              </Context.Item>
+            ) : (
+              <Context.Separator key={i} className="menu-separator" />
+            ),
+          )}
+        </Context.Content>
+      </Context.Portal>
+    </Context.Root>
   );
 }
 
@@ -232,6 +338,8 @@ function ClipView({
   const label = text ? (c.text ?? c.name) : c.name;
   const disabled = !t.visible || !c.enabled || (t.muted && kind === "audio");
   const blocked = t.locked || studio().inspectingPreview;
+  const hasClipboard = useStudio((s) => s.clipboard.length > 0);
+  const selectedIds = useStudio((s) => s.project?.selected_clip_ids ?? []);
   const items: MenuItem[] = [
     {
       label: "Split at playhead",
@@ -239,13 +347,35 @@ function ClipView({
       disabled: blocked,
       run: () => split(studio().playheadUs, [c.id]),
     },
+    { label: "Copy", icon: Copy, run: () => copySelection([c.id]) },
+    { label: "Cut", icon: Scissors, disabled: blocked, run: () => cutSelection([c.id]) },
     { label: "Duplicate", icon: Copy, disabled: blocked, run: () => duplicate(c) },
+    ...(hasClipboard
+      ? [
+          {
+            label: "Paste attributes",
+            icon: ClipboardPaste,
+            disabled: blocked,
+            run: () => pasteAttributes(selectedIds.includes(c.id) ? selectedIds : [c.id]),
+          },
+        ]
+      : []),
+    { label: "Rename clip", icon: Pencil, disabled: blocked, run: () => renameClip(c) },
     {
       label: c.enabled ? "Disable clip" : "Enable clip",
       icon: c.enabled ? EyeOff : Eye,
       disabled: blocked,
       run: () => studio().dispatch({ type: "set_clip_enabled", clip_id: c.id, enabled: !c.enabled }),
     },
+    ...(t.kind === "video" && asset?.has_audio && !c.audio.muted
+      ? [{ label: "Detach audio", icon: Music2, disabled: blocked, run: () => detachAudio(c) }]
+      : []),
+    ...(selectedIds.length === 2 && selectedIds.includes(c.id)
+      ? [{ label: "Link selected clips", icon: Link2, disabled: blocked, run: () => linkSelection(selectedIds) }]
+      : []),
+    ...(c.linked_clip_id
+      ? [{ label: "Unlink clip", icon: Unlink2, disabled: blocked, run: () => unlinkClip(c) }]
+      : []),
     ...(asset ? [{ label: "Preview original", icon: Film, run: () => studio().openInSource(asset.id) }] : []),
     null,
     { label: "Delete", icon: Trash2, disabled: blocked, danger: true, run: () => remove(false, [c.id]) },
@@ -257,6 +387,13 @@ function ClipView({
       run: () => toggleTrack(t, "locked"),
     },
     { label: t.solo ? "Stop solo" : "Solo track", icon: Headphones, run: () => toggleTrack(t, "solo") },
+    {
+      label: "Delete track",
+      icon: Trash2,
+      danger: true,
+      disabled: blocked || t.locked,
+      run: () => removeTrack(t),
+    },
   ];
   return (
     <Context.Root>

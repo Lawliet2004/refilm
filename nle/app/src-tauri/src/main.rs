@@ -3,18 +3,13 @@
 mod bridge;
 mod planner;
 
-use base64::Engine;
-use refilm_core::{
-    ActivityEntry, Command, CommandOrigin, HistoryEntry, Project, ProjectStore, TimeUs, TrackKind,
-    US_PER_SEC,
-};
+use refilm_core::{Command, CommandOrigin, HistoryEntry, Project, ProjectStore, TimeUs};
 use refilm_engine::{
-    available_hw_decoders, available_video_encoders, compute_scopes, enumerate_audio_devices,
-    enumerate_gpu_adapters, estimate_export, export_mlt_file, export_project, generate_proxy,
-    pack_raw_frame, probe_media, recommended_h264_encoder, run_asset_ingest, toolchain,
-    transcribe_asset_local, Compositor, ExportEstimate, ExportOptions, ExportProgress,
-    FrameDecoder, HardwareDriversReport, HwAccelMode, MediaCache, PlaybackController,
-    PlaybackStats, PlaybackTick, RenderJobSnapshot, RenderQueue, VideoScopes,
+    available_hw_decoders, available_video_encoders, enumerate_audio_devices,
+    enumerate_gpu_adapters, export_mlt_file, generate_proxy, probe_media, recommended_h264_encoder,
+    run_asset_ingest, toolchain, transcribe_asset_local, Compositor, ExportOptions, ExportProgress,
+    FrameDecoder, HardwareDriversReport, HwAccelMode, MediaCache, PlaybackController, PlaybackTick,
+    RenderJobSnapshot, RenderQueue,
 };
 use refilm_ipc::{default_socket_path, serve_unix, LiveSession};
 use std::path::Path;
@@ -199,12 +194,6 @@ async fn set_audio_driver(
 }
 
 #[tauri::command]
-fn get_activity(state: State<'_, AppState>) -> Result<Vec<ActivityEntry>, String> {
-    let guard = state.session.store.lock().map_err(|e| e.to_string())?;
-    Ok(guard.activity().to_vec())
-}
-
-#[tauri::command]
 fn get_history(state: State<'_, AppState>) -> Result<Vec<HistoryEntry>, String> {
     let guard = state.session.store.lock().map_err(|e| e.to_string())?;
     Ok(guard.history())
@@ -218,9 +207,7 @@ fn jump_to_history(state: State<'_, AppState>, index: usize) -> Result<Project, 
         .map_err(|e| e.to_string())?;
     let snap = guard.project().clone();
     drop(guard);
-    if let Some(cb) = &state.session.on_change {
-        cb(&snap);
-    }
+    state.playback.sync_project(&snap);
     Ok(snap)
 }
 
@@ -236,29 +223,8 @@ fn dispatch_command(state: State<'_, AppState>, command: Command) -> Result<Proj
         .map_err(|e| e.to_string())?;
     let snap = guard.project().clone();
     drop(guard);
-    if view_only {
-        return Ok(snap);
-    }
-    if let Some(cb) = &state.session.on_change {
-        cb(&snap);
-    }
-    Ok(snap)
-}
-
-#[tauri::command]
-async fn import_media_file(state: State<'_, AppState>, path: String) -> Result<Project, String> {
-    let asset = tokio::task::spawn_blocking(move || probe_media(&path))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
-    let mut guard = state.session.store.lock().map_err(|e| e.to_string())?;
-    guard
-        .dispatch(Command::ImportMedia { asset }, CommandOrigin::Gui)
-        .map_err(|e| e.to_string())?;
-    let snap = guard.project().clone();
-    drop(guard);
-    if let Some(cb) = &state.session.on_change {
-        cb(&snap);
+    if !view_only {
+        state.playback.sync_project(&snap);
     }
     Ok(snap)
 }
@@ -498,147 +464,14 @@ async fn generate_asset_proxy(
 }
 
 #[tauri::command]
-fn undo_edit(state: State<'_, AppState>) -> Result<Project, String> {
-    let mut guard = state.session.store.lock().map_err(|e| e.to_string())?;
-    guard.undo(CommandOrigin::Gui).map_err(|e| e.to_string())?;
-    let snap = guard.project().clone();
-    drop(guard);
-    if let Some(cb) = &state.session.on_change {
-        cb(&snap);
-    }
-    Ok(snap)
-}
-
-#[tauri::command]
-fn redo_edit(state: State<'_, AppState>) -> Result<Project, String> {
-    let mut guard = state.session.store.lock().map_err(|e| e.to_string())?;
-    guard.redo(CommandOrigin::Gui).map_err(|e| e.to_string())?;
-    let snap = guard.project().clone();
-    drop(guard);
-    if let Some(cb) = &state.session.on_change {
-        cb(&snap);
-    }
-    Ok(snap)
-}
-
-#[tauri::command]
 fn save_project_file(state: State<'_, AppState>, path: String) -> Result<(), String> {
     let guard = state.session.store.lock().map_err(|e| e.to_string())?;
     guard.save_to_file(&path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn load_project_file(state: State<'_, AppState>, path: String) -> Result<Project, String> {
-    let loaded = ProjectStore::load_from_file(&path).map_err(|e| e.to_string())?;
-    let mut guard = state.session.store.lock().map_err(|e| e.to_string())?;
-    *guard = loaded;
-    let mut snap = guard.project().clone();
-    // Flag any missing media files as offline so the Relink workflow catches them cleanly
-    for asset in &mut snap.assets {
-        if !Path::new(&asset.path).exists() {
-            asset.offline = true;
-        }
-    }
-    drop(guard);
-    if let Some(cb) = &state.session.on_change {
-        cb(&snap);
-    }
-    Ok(snap)
-}
-
-#[tauri::command]
 fn get_latest_viewport_raw(state: State<'_, AppState>) -> Response {
     Response::new(state.playback.latest_frame_bytes())
-}
-
-#[tauri::command]
-async fn render_ab_compare_raw(
-    state: State<'_, AppState>,
-    compare_project: Project,
-    time_us: TimeUs,
-    split_ratio: f32,
-    width: u32,
-    height: u32,
-) -> Result<Response, String> {
-    let base_project = {
-        let guard = state.session.store.lock().map_err(|e| e.to_string())?;
-        guard.project().clone()
-    };
-    let comp = Arc::clone(&state.session.compositor);
-    let bytes = tokio::task::spawn_blocking(move || {
-        let frame = comp
-            .render_ab_compare_frame(
-                &base_project,
-                &compare_project,
-                time_us,
-                split_ratio,
-                width,
-                height,
-            )
-            .map_err(|e| e.to_string())?;
-        Ok::<Vec<u8>, String>(pack_raw_frame(0, time_us, &frame))
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    Ok(Response::new(bytes))
-}
-
-#[tauri::command]
-async fn render_source_frame_raw(
-    state: State<'_, AppState>,
-    asset_id: String,
-    source_us: TimeUs,
-    width: u32,
-    height: u32,
-) -> Result<Response, String> {
-    let (asset, use_proxies) = {
-        let guard = state.session.store.lock().map_err(|e| e.to_string())?;
-        let proj = guard.project();
-        let asset = proj
-            .find_asset(&asset_id)
-            .cloned()
-            .ok_or_else(|| format!("asset not found: {asset_id}"))?;
-        (asset, proj.use_proxies)
-    };
-    let comp = Arc::clone(&state.session.compositor);
-    let bytes = tokio::task::spawn_blocking(move || {
-        let frame = comp
-            .render_source_frame(&asset, source_us, width, height, use_proxies)
-            .map_err(|e| e.to_string())?;
-        Ok::<Vec<u8>, String>(pack_raw_frame(0, source_us, &frame))
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-
-    Ok(Response::new(bytes))
-}
-
-#[tauri::command]
-fn render_viewport_frame(
-    state: State<'_, AppState>,
-    time_us: TimeUs,
-    width: u32,
-    height: u32,
-) -> Result<String, String> {
-    let project = {
-        let guard = state.session.store.lock().map_err(|e| e.to_string())?;
-        guard.project().clone()
-    };
-    let frame = state
-        .session
-        .compositor
-        .render_frame(&project, time_us, width, height)
-        .map_err(|e| e.to_string())?;
-    let png = Compositor::encode_png(&frame).map_err(|e| e.to_string())?;
-    Ok(format!(
-        "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(&png)
-    ))
-}
-
-#[tauri::command]
-fn playback_play(state: State<'_, AppState>) {
-    state.playback.play();
 }
 
 #[tauri::command]
@@ -658,18 +491,6 @@ fn playback_pause(
 }
 
 #[tauri::command]
-fn playback_toggle(state: State<'_, AppState>) -> bool {
-    let now_playing = state.playback.toggle_play();
-    if !now_playing {
-        let t = state.playback.stats().tick.time_us;
-        if let Ok(mut guard) = state.session.store.lock() {
-            let _ = guard.dispatch(Command::SetPlayhead { time_us: t }, CommandOrigin::Gui);
-        }
-    }
-    now_playing
-}
-
-#[tauri::command]
 fn playback_shuttle(state: State<'_, AppState>, rate: f64) {
     state.playback.set_shuttle(rate);
 }
@@ -686,15 +507,6 @@ fn playback_seek(state: State<'_, AppState>, time_us: TimeUs, preview_only: Opti
 }
 
 #[tauri::command]
-fn playback_step_frames(state: State<'_, AppState>, delta: i64) -> TimeUs {
-    let next = state.playback.step_frames(delta);
-    if let Ok(mut guard) = state.session.store.lock() {
-        let _ = guard.dispatch(Command::SetPlayhead { time_us: next }, CommandOrigin::Gui);
-    }
-    next
-}
-
-#[tauri::command]
 fn playback_set_quality(state: State<'_, AppState>, divisor: u32) {
     state.playback.set_quality_divisor(divisor);
 }
@@ -707,17 +519,6 @@ fn playback_set_loop(state: State<'_, AppState>, enabled: bool) {
 #[tauri::command]
 fn playback_set_master_gain(state: State<'_, AppState>, gain: f32) {
     state.playback.set_master_gain(gain);
-}
-
-#[tauri::command]
-fn get_playback_stats(state: State<'_, AppState>) -> PlaybackStats {
-    state.playback.stats()
-}
-
-#[tauri::command]
-fn get_video_scopes(state: State<'_, AppState>) -> VideoScopes {
-    let frame = state.playback.latest_frame_clone();
-    compute_scopes(&frame)
 }
 
 #[tauri::command]
@@ -766,84 +567,6 @@ async fn get_asset_thumbnails(
 }
 
 #[tauri::command]
-fn get_render_bar_cached_ranges(
-    state: State<'_, AppState>,
-) -> Result<Vec<(TimeUs, TimeUs)>, String> {
-    let project = {
-        let guard = state.session.store.lock().map_err(|e| e.to_string())?;
-        guard.project().clone()
-    };
-    let decoder = state.session.compositor.decoder();
-    let mut ranges: Vec<(TimeUs, TimeUs)> = Vec::new();
-    for track in &project.tracks {
-        if track.kind != TrackKind::Video || !track.visible {
-            continue;
-        }
-        for clip in &track.clips {
-            if !clip.enabled {
-                continue;
-            }
-            let Some(asset) = project.find_asset(&clip.asset_id) else {
-                continue;
-            };
-            let fps = asset.fps.max(1.0);
-            let frame_us = (US_PER_SEC as f64 / fps).round() as TimeUs;
-            let cached_indices =
-                decoder.cached_frame_indices(asset.path_for_playback(project.use_proxies));
-            if cached_indices.is_empty() {
-                continue;
-            }
-            let mut run_start: Option<TimeUs> = None;
-            let mut run_end: TimeUs = 0;
-            for idx in cached_indices {
-                let src_us = ((idx as f64 / fps) * US_PER_SEC as f64).round() as TimeUs;
-                if src_us < clip.source_in_us {
-                    continue;
-                }
-                let local_tl =
-                    (((src_us - clip.source_in_us) as f64) / clip.speed).round() as TimeUs;
-                if local_tl > clip.duration_us {
-                    continue;
-                }
-                let tl_t = clip.timeline_start_us + local_tl;
-                let tl_e = (tl_t + frame_us).min(clip.timeline_end_us());
-                match run_start {
-                    Some(_) if tl_t <= run_end + frame_us * 2 => {
-                        run_end = run_end.max(tl_e);
-                    }
-                    Some(rs) => {
-                        ranges.push((rs, run_end));
-                        run_start = Some(tl_t);
-                        run_end = tl_e;
-                    }
-                    None => {
-                        run_start = Some(tl_t);
-                        run_end = tl_e;
-                    }
-                }
-            }
-            if let Some(rs) = run_start {
-                ranges.push((rs, run_end));
-            }
-        }
-    }
-    Ok(ranges)
-}
-
-#[tauri::command]
-fn estimate_export_job(
-    state: State<'_, AppState>,
-    options: Option<ExportOptions>,
-) -> Result<ExportEstimate, String> {
-    let project = {
-        let guard = state.session.store.lock().map_err(|e| e.to_string())?;
-        guard.project().clone()
-    };
-    let opts = options.unwrap_or_default();
-    Ok(estimate_export(&project, &opts))
-}
-
-#[tauri::command]
 fn enqueue_export_job(
     state: State<'_, AppState>,
     label: String,
@@ -867,34 +590,12 @@ fn cancel_export_job(state: State<'_, AppState>, job_id: String) -> bool {
 }
 
 #[tauri::command]
-fn list_export_jobs(state: State<'_, AppState>) -> Vec<RenderJobSnapshot> {
-    state.render_queue.list_jobs()
-}
-
-#[tauri::command]
 fn export_shotcut_mlt(state: State<'_, AppState>, output_path: String) -> Result<(), String> {
     let project = {
         let guard = state.session.store.lock().map_err(|e| e.to_string())?;
         guard.project().clone()
     };
     export_mlt_file(&project, &output_path).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn export_timeline(
-    state: State<'_, AppState>,
-    output_path: String,
-    options: Option<ExportOptions>,
-) -> Result<(), String> {
-    let project = {
-        let guard = state.session.store.lock().map_err(|e| e.to_string())?;
-        guard.project().clone()
-    };
-    let opts = options.unwrap_or_default();
-    tokio::task::spawn_blocking(move || export_project(&project, &output_path, &opts))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())
 }
 
 fn main() {
@@ -978,42 +679,25 @@ fn main() {
             get_hardware_drivers,
             set_gpu_driver,
             set_audio_driver,
-            get_activity,
             get_history,
             jump_to_history,
             dispatch_command,
-            import_media_file,
             import_media_paths,
             transcribe_asset,
             generate_asset_proxy,
-            undo_edit,
-            redo_edit,
             save_project_file,
-            load_project_file,
             get_latest_viewport_raw,
-            render_ab_compare_raw,
-            render_source_frame_raw,
-            render_viewport_frame,
-            playback_play,
             playback_pause,
-            playback_toggle,
             playback_shuttle,
             playback_seek,
-            playback_step_frames,
             playback_set_quality,
             playback_set_loop,
             playback_set_master_gain,
-            get_playback_stats,
-            get_video_scopes,
             get_waveform_peaks,
             get_asset_thumbnails,
-            get_render_bar_cached_ranges,
-            estimate_export_job,
             enqueue_export_job,
             cancel_export_job,
-            list_export_jobs,
             export_shotcut_mlt,
-            export_timeline,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ReFilm Studio");

@@ -9,7 +9,9 @@ import { ApiFailure } from "../lib/api";
 import { getLatestState, runCommand, type ActionResult } from "./actions";
 import { probeMedia } from "../lib/mediaApi";
 import { rationalToSecs, secsToRational } from "../lib/rational";
-import type { Rational, KeyframeInterpolation, ResourceReference } from "../types/api";
+import { flushPendingEdits } from "../lib/pendingEdits";
+import { buildDeleteTrackCommand } from "../lib/trackDelete";
+import type { Rational, KeyframeInterpolation, ResourceReference, Track } from "../types/api";
 
 /** Dragging library media onto a clip means before/after the whole clip. */
 export function resolveInsertStart(state: EditorState, trackId: string, requestedSeconds: number): Rational {
@@ -209,6 +211,35 @@ export async function removeTrack(
   if (res.ok) {
     dispatch({ type: "UNDO_SET", blocked: false });
     dispatch({ type: "STATUS_SET", severity: "ok", text: msg("已删除轨道 {0}", trackId) });
+  }
+  return res;
+}
+
+export { buildDeleteTrackCommand };
+
+/** 删除轨道：空轨直接删，非空轨走单次可撤销的 edit.batch 一并清掉片段和关联图层。 */
+export async function deleteTrack(
+  dispatch: Dispatch<EditorAction>,
+  state: EditorState,
+  track: Track,
+): Promise<ActionResult | null> {
+  if (track.locked) {
+    dispatch({ type: "STATUS_SET", severity: "warn", text: tr("请先解锁轨道后再删除") });
+    return null;
+  }
+  if (!await flushPendingEdits()) return null;
+  const latest = getLatestState() || state;
+  if (latest.editLock) {
+    dispatch({ type: "STATUS_SET", severity: "warn", text: msg("Agent {0} 正在编辑，页面暂时只读", latest.editLock.owner) });
+    return null;
+  }
+  const currentTrack = latest.project?.sequence.tracks.find((item) => item.id === track.id);
+  if (!currentTrack) return null;
+  const command = buildDeleteTrackCommand(currentTrack);
+  const res = await runCommand(dispatch, latest, command.type, command.payload);
+  if (res.ok) {
+    dispatch({ type: "UNDO_SET", blocked: false });
+    dispatch({ type: "STATUS_SET", severity: "ok", text: msg("已删除轨道 {0}", currentTrack.id) });
   }
   return res;
 }
