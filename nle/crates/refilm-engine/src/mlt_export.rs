@@ -1,5 +1,5 @@
 use crate::toolchain::toolchain;
-use refilm_core::{us_to_secs, Project, TimeUs, TrackKind};
+use refilm_core::{us_to_secs, Clip, Project, TimeUs, TrackKind, RAMP};
 use std::path::Path;
 use std::process::Stdio;
 
@@ -73,7 +73,8 @@ pub fn generate_mlt_xml(project: &Project) -> String {
         let mut sorted = track.clips.clone();
         sorted.sort_by_key(|c| c.timeline_start_us);
 
-        for clip in &sorted {
+        for clip in sorted.iter().flat_map(steady_pieces) {
+            let clip = &clip;
             if !clip.enabled {
                 continue;
             }
@@ -91,19 +92,35 @@ pub fn generate_mlt_xml(project: &Project) -> String {
             let prod_id = format!("producer_{producer_idx}");
             producer_idx += 1;
 
-            let src_in = format_mlt_clock(clip.source_in_us);
-            let src_out = format_mlt_clock(
-                clip.source_in_us + ((clip.duration_us as f64) * clip.speed).round() as TimeUs,
-            );
+            // Retimed media is its own stretched source, so its clock runs at the
+            // new speed and the entry lasts as long as the clip does here.
+            let retimed = clip.reverse || (clip.speed - 1.0).abs() > 1e-6;
+            // A reversed source counts from the end of the file.
+            let at = if clip.reverse {
+                asset.duration_us - clip.source_in_us
+            } else {
+                clip.source_in_us
+            };
+            let speed = clip.velocity(0);
+            let from = (at.max(0) as f64 / clip.speed).round() as TimeUs;
+            let src_in = format_mlt_clock(from);
+            let src_out = format_mlt_clock(from + clip.duration_us);
+            let (service, resource) = if retimed {
+                ("timewarp", format!("{speed}:{}", asset.path))
+            } else {
+                ("avformat-novalidate", asset.path.clone())
+            };
 
             xml.push_str(&format!(
                 "  <chain id=\"{prod_id}\" in=\"{src_in}\" out=\"{src_out}\">\n"
             ));
             xml.push_str(&format!(
                 "    <property name=\"resource\">{}</property>\n",
-                escape_xml(&asset.path)
+                escape_xml(&resource)
             ));
-            xml.push_str("    <property name=\"mlt_service\">avformat-novalidate</property>\n");
+            xml.push_str(&format!(
+                "    <property name=\"mlt_service\">{service}</property>\n"
+            ));
             if (clip.color.exposure).abs() > 0.01 {
                 let level = (1.0 + clip.color.exposure * 0.25).clamp(0.0, 2.0);
                 xml.push_str(&format!(
@@ -147,6 +164,33 @@ pub fn generate_mlt_xml(project: &Project) -> String {
     xml.push_str("  </tractor>\n");
     xml.push_str("</mlt>\n");
     xml
+}
+
+/// Shotcut has no speed curves, so a ramp becomes short pieces that each play
+/// at one speed. Other clips pass through unchanged.
+fn steady_pieces(clip: &Clip) -> Vec<Clip> {
+    if clip.ramp().is_none() {
+        return vec![clip.clone()];
+    }
+    const PIECE: TimeUs = 200_000;
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < clip.duration_us {
+        let mut end = at + PIECE;
+        if clip.duration_us - end < PIECE / 2 {
+            end = clip.duration_us;
+        }
+        let mut piece = clip.clone();
+        piece.keyframes.remove(RAMP);
+        piece.timeline_start_us += at;
+        piece.duration_us = end - at;
+        piece.source_in_us = clip.source_us_at(at);
+        let travelled = clip.source_offset(end as f64) - clip.source_offset(at as f64);
+        piece.speed = travelled.abs() / (end - at) as f64;
+        out.push(piece);
+        at = end;
+    }
+    out
 }
 
 pub fn export_mlt_file(project: &Project, output_path: impl AsRef<Path>) -> anyhow::Result<()> {

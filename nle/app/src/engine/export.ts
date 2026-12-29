@@ -14,9 +14,11 @@ import {
 } from "mediabunny";
 import type { Clip, ExportOptions, MediaAsset, Project } from "../types";
 import { clamp, duration, endOf, SECOND } from "./demoProject";
-import { drawLayers, layers, level } from "./frame";
+import { drawLayers, layers, level, overhang } from "./frame";
+import { loadLut } from "./lut";
 import { mediaBlob } from "./media";
 import { offlineTrack, softLimit } from "./mixer";
+import { isSteady, sourceSeconds } from "./timing";
 
 let aac: Promise<boolean> | undefined;
 async function canWriteAac() {
@@ -41,6 +43,24 @@ export async function browserFormats(width: number, height: number, fps: number,
   return [...(mp4 ? ["mp4"] : []), ...(webm ? ["webm"] : [])];
 }
 const sampleRate = 48000;
+/** The sound of a clip that plays backwards or changes speed, sample by sample. */
+export function retimed(ctx: BaseAudioContext, data: AudioBuffer, c: Clip, local: number, length: number) {
+  const count = Math.max(1, Math.ceil(length * sampleRate));
+  const out = ctx.createBuffer(data.numberOfChannels, count, sampleRate);
+  const positions = new Float64Array(count);
+  for (let i = 0; i < count; i++)
+    positions[i] = sourceSeconds(c, local + (i / sampleRate) * SECOND) * data.sampleRate;
+  for (let ch = 0; ch < data.numberOfChannels; ch++) {
+    const from = data.getChannelData(ch),
+      to = out.getChannelData(ch);
+    for (let i = 0; i < count; i++) {
+      const at = Math.floor(positions[i]),
+        a = from[at] ?? 0;
+      to[i] = a + ((from[at + 1] ?? a) - a) * (positions[i] - at);
+    }
+  }
+  return out;
+}
 async function mix(
   p: Project,
   from: number,
@@ -76,8 +96,9 @@ async function mix(
       const at = (start - from) / SECOND;
       const length = (Math.min(to, endOf(c)) - start) / SECOND;
       const src = ctx.createBufferSource();
-      src.buffer = data;
-      src.playbackRate.value = c.speed;
+      const steady = isSteady(c);
+      src.buffer = steady ? data : retimed(ctx, data, c, local, length);
+      src.playbackRate.value = steady ? c.speed : 1;
       const trim = ctx.createGain(),
         pan = ctx.createStereoPanner();
       pan.pan.value = clamp(t.pan + c.audio.pan, -1, 1);
@@ -87,13 +108,15 @@ async function mix(
       trim.gain.setValueCurveAtTime(curve, at, length);
       master ??= softLimit(ctx).input;
       offlineTrack(ctx, src, t).connect(trim).connect(pan).connect(master);
-      src.start(at, (c.source_in_us + local * c.speed) / SECOND);
+      src.start(at, steady ? sourceSeconds(c, local) : 0);
       src.stop(at + length);
     }
   }
   return ctx?.startRendering();
 }
 
+/** Video only decodes forwards, so a reversed clip is read in short runs. */
+const RUN = 12;
 // One sequential decoder per visible clip. A seek to each frame would repeatedly decode the same GOP.
 async function* readFrames(
   blob: Blob,
@@ -101,13 +124,14 @@ async function* readFrames(
   c: Clip,
   first: number,
   end: number,
+  until: number,
   when: (frame: number) => number,
   signal: AbortSignal,
 ) {
   if (a.kind === "image") {
     const image = await createImageBitmap(blob);
     try {
-      for (let i = first; i < end && when(i) < endOf(c); i++) yield image;
+      for (let i = first; i < end && when(i) < until; i++) yield image;
     } finally {
       image.close();
     }
@@ -118,28 +142,72 @@ async function* readFrames(
     const track = await input.getPrimaryVideoTrack();
     if (!track || !(await track.canDecode()))
       throw new Error("Cannot decode " + a.name + ". Use desktop export for this codec.");
-    const sink = new CanvasSink(track, { poolSize: 2 });
+    const sink = new CanvasSink(track, { poolSize: c.reverse ? RUN + 2 : 2 });
     const origin = Math.max(0, await track.getFirstTimestamp());
-    function* stamps() {
-      for (let i = first; i < end && when(i) < endOf(c); i++) {
+    const stamp = (i: number) =>
+      origin +
+      clamp(sourceSeconds(c, when(i) - c.timeline_start_us), 0, Math.max(0, a.duration_us / SECOND - 0.0001));
+    const missing = () => new Error("Missing frame in " + a.name + ". Check the clip trim.");
+    if (c.reverse && !c.freeze) {
+      for (let i = first; i < end && when(i) < until;) {
         signal.throwIfAborted();
-        yield (
-          origin +
-          clamp(
-            (c.source_in_us + (when(i) - c.timeline_start_us) * c.speed) / SECOND,
-            0,
-            Math.max(0, a.duration_us / SECOND - 0.0001),
-          )
-        );
+        const times: number[] = [];
+        while (times.length < RUN && i < end && when(i) < until) times.unshift(stamp(i++));
+        const run: CanvasImageSource[] = [];
+        for await (const pic of sink.canvasesAtTimestamps(times)) {
+          if (!pic) throw missing();
+          run.unshift(pic.canvas);
+        }
+        yield* run;
+      }
+      return;
+    }
+    function* stamps() {
+      for (let i = first; i < end && when(i) < until; i++) {
+        signal.throwIfAborted();
+        yield stamp(i);
       }
     }
     for await (const pic of sink.canvasesAtTimestamps(stamps())) {
-      if (!pic) throw new Error("Missing frame in " + a.name + ". Check the clip trim.");
+      if (!pic) throw missing();
       yield pic.canvas;
     }
   } finally {
     input.dispose();
   }
+}
+/** Every lookup table must be ready before the first frame is drawn. */
+async function loadLuts(p: Project) {
+  for (const c of p.tracks.flatMap((t) => t.clips))
+    if (c.enabled && c.color.lut_path && !(await loadLut(c.color.lut_path)))
+      throw new Error("The LUT on " + c.name + " is missing. Choose the .cube file again.");
+}
+/** One full-size picture of the sequence. */
+export async function renderStill(p: Project, time: number) {
+  const canvas = document.createElement("canvas");
+  canvas.width = p.settings.width;
+  canvas.height = p.settings.height;
+  const signal = new AbortController().signal;
+  const stack = layers(p, time);
+  const frames = new Map<string, CanvasImageSource>();
+  const open: ReturnType<typeof readFrames>[] = [];
+  await Promise.all([document.fonts.ready, loadLuts(p)]);
+  try {
+    for (const { clip: c, asset: a, track } of stack) {
+      if (!a || track.kind === "audio" || a.kind === "audio") continue;
+      if (a.offline) throw new Error("Relink " + a.name + " first.");
+      const reader = readFrames(await mediaBlob(a), a, c, 0, 1, Infinity, () => time, signal);
+      open.push(reader);
+      const frame = await reader.next();
+      if (!frame.done) frames.set(c.id, frame.value);
+    }
+    drawLayers(canvas.getContext("2d", { alpha: false })!, stack, frames, p);
+  } finally {
+    await Promise.allSettled(open.map((r) => r.return()));
+  }
+  return new Promise<Blob>((done, fail) =>
+    canvas.toBlob((b) => (b ? done(b) : fail(new Error("The picture could not be encoded."))), "image/png"),
+  );
 }
 export async function renderMovie(
   p: Project,
@@ -164,7 +232,14 @@ export async function renderMovie(
   for (const t of p.tracks) {
     if (!t.visible) continue;
     for (const c of t.clips) {
-      if (!c.enabled || c.text != null || endOf(c) <= from || c.timeline_start_us >= to) continue;
+      if (
+        !c.enabled ||
+        c.text != null ||
+        c.asset_id === "adjustment" ||
+        endOf(c) <= from ||
+        c.timeline_start_us >= to
+      )
+        continue;
       const a = p.assets.find((a) => a.id === c.asset_id);
       if (!a || a.offline) throw new Error("Relink " + c.name + " before export.");
       void getBlob(a).catch(() => {});
@@ -198,7 +273,7 @@ export async function renderMovie(
     : null;
   if (audio) output.addAudioTrack(audio);
   const decoders = new Map<string, ReturnType<typeof readFrames>>();
-  await document.fonts.ready;
+  await Promise.all([document.fonts.ready, loadLuts(p)]);
   try {
     await output.start();
     if (mixdown && audio) {
@@ -215,14 +290,14 @@ export async function renderMovie(
         if (!a || track.kind === "audio" || a.kind === "audio") continue;
         let reader = decoders.get(c.id);
         if (!reader) {
-          reader = readFrames(await getBlob(a), a, c, i, count, when, signal);
+          reader = readFrames(await getBlob(a), a, c, i, count, endOf(c) + overhang(track, c), when, signal);
           decoders.set(c.id, reader);
         }
         const frame = await reader.next();
         if (frame.done) throw new Error("Unexpected end of " + a.name);
         frames.set(c.id, frame.value);
       }
-      drawLayers(ctx, stack, frames);
+      drawLayers(ctx, stack, frames, p);
       for (const [k, r] of decoders)
         if (!frames.has(k)) {
           await r.return();

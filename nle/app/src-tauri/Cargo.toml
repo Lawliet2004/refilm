@@ -10,6 +10,7 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+anyhow = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 refilm-core = { path = "../../crates/refilm-core" }

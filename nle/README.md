@@ -10,12 +10,12 @@ Native Rust + WebGPU + Tauri v2 desktop Non-Linear Video Editor (NLE) engineered
 | **`refilm-engine`** | [`crates/refilm-engine/`](crates/refilm-engine/) | `wgpu` NV12 WGSL shader compositor (`composite.wgsl`), hardware-accelerated FFmpeg frame decoder with LRU cache (`FrameDecoder`), live `cpal` audio playback (`AudioEngine`), luma/RGB video scopes (`VideoScopes`), media probing & proxy generation, waveform peak / thumbnail strip cache (`MediaCache`), playback controller, and MP4 export. |
 | **`refilm-ipc`** | [`crates/refilm-ipc/`](crates/refilm-ipc/) | Async Unix domain socket JSON-RPC server (`LiveSession`, default `/tmp/refilm.sock`, override with `REFILM_IPC_SOCKET`) bridging the Tauri GUI, `refilm-cli`, and `refilm-mcp` to one live `ProjectStore` + `Compositor`. |
 | **`refilm-cli`** | [`crates/refilm-cli/`](crates/refilm-cli/) | Terminal controller (`refilm`) supporting both live GUI IPC and headless `.refilm` project files (`ping`, `project`, `media`, `track`, `clip`, `playhead`, `undo`, `redo`, `checkpoint`, `inspect`, `render`) with `--json` output. |
-| **`refilm-mcp`** | [`crates/refilm-mcp/`](crates/refilm-mcp/) | Native stdio MCP server exposing `get_timeline_state`, `capture_viewport` (PNG frame inspection), `import_media`, `dispatch_edit`, `create_checkpoint`, `restore_checkpoint`, `undo`, `redo`, and `export_video`. |
+| **`refilm-mcp`** | [`crates/refilm-mcp/`](crates/refilm-mcp/) | Native stdio MCP server with 18 tools to look at the cut, control playback and panels, edit clips, wait for approval and export. Run `refilm-mcp --tools` for the list or see the [tool reference](../README.md#mcp-tool-reference). |
 | **`refilm-bench`** | [`crates/refilm-bench/`](crates/refilm-bench/) | 3-layer compositing and frame decode benchmark harness. |
 
 ## Desktop Frontend (`app/`)
 
-The React 19 and Tauri editor opens with an editable sample reel. The media library, monitor and clip inspector sit above a scrollable canvas timeline with filmstrips, waveforms and title tracks. Adjust framing, audio, speed and color, or open **AI Assist** for local quick edits, a shot list, video generation and desktop connections.
+The React 19 and Tauri editor opens with an editable sample reel. Source and Program monitors sit above the project panel, tool strip and a multitrack timeline with filmstrips, waveforms and titles. Editing, Color, Effects, Audio and Captions workspaces arrange the panels for each task. **Agent control** connects other agents over MCP. **AI Assist** offers local quick edits, a shot list and video generation.
 
 See the [editor guide](app/README.md) for the first cut, shortcuts, approval workflow, account use and tests.
 
@@ -54,7 +54,7 @@ Install Node.js with npm and a current stable Rust toolchain. Run from the **rep
 ./nle/studio --web     # Local browser preview
 ```
 
-The launcher builds the native CLI, MCP bridge and desktop editor. Keep the adjacent `reel/` media directory with the desktop binary. Use **AI Assist → Connect apps** to copy the absolute bridge command and check the listener. The local `REFILM_IPC_SOCKET` setting must match for both processes.
+The launcher builds the native CLI, MCP bridge and desktop editor. Keep the adjacent `reel/` media directory with the desktop binary. Use **Window → Agent control (MCP)** to copy the absolute bridge command and check the listener. The local `REFILM_IPC_SOCKET` setting must match for both processes.
 
 ### Run Benchmarks
 

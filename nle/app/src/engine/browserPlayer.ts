@@ -1,8 +1,10 @@
 import type { AudioLevels, MediaAsset, Project } from "../types";
 import { SECOND, clamp, duration } from "./demoProject";
 import { drawLayers, layers, level } from "./frame";
+import { onLut } from "./lut";
 import { mediaUrl } from "./media";
 import { Mixer, blankLevels } from "./mixer";
+import { velocity } from "./timing";
 import { monitorChanged, monitorClosed } from "./scopes";
 
 type Media = HTMLVideoElement | HTMLImageElement;
@@ -16,25 +18,33 @@ export class BrowserPlayer {
   private media = new Map<string, Entry>();
   private ctx: CanvasRenderingContext2D;
   private disposed = false;
+  private stopLut: () => void;
   private schedule = 0;
   private paint?: () => void;
   private nextId = 0;
   private starting = new Set<string>();
   private mixer?: Mixer;
   private metersActive = false;
+  /** Videos that showed a new picture since the last draw. */
+  private presented = new Set<string>();
+  private drawn: { p?: Project; frame: number; view: string } = { frame: -1, view: "" };
   private onLevels: (levels: AudioLevels) => void;
   constructor(
     canvas: HTMLCanvasElement,
     onLevels: (levels: AudioLevels) => void,
     private onPaint?: () => void,
+    private measured = true,
   ) {
     this.onLevels = onLevels;
     this.ctx = canvas.getContext("2d", { alpha: false })!;
+    this.stopLut = onLut(this.request);
   }
   private request = () => {
     if (this.disposed || this.schedule) return;
     this.schedule = requestAnimationFrame(() => {
       this.schedule = 0;
+      // Media finished loading or seeking, so the last draw is out of date.
+      this.drawn.frame = -1;
       this.paint?.();
     });
   };
@@ -50,6 +60,32 @@ export class BrowserPlayer {
     }
     this.media.delete(key);
     this.starting.delete(key);
+    this.presented.delete(key);
+  }
+  private watch(key: string, el: HTMLVideoElement) {
+    if (!el.requestVideoFrameCallback) return;
+    const seen = () => {
+      if (this.disposed || this.media.get(key)?.source !== el) return;
+      this.presented.add(key);
+      el.requestVideoFrameCallback(seen);
+    };
+    el.requestVideoFrameCallback(seen);
+  }
+  /**
+   * Displays refresh faster than sequences play. While playing, compose each
+   * sequence frame once, when its video arrives. Everything else draws at once.
+   */
+  private due(p: Project, frame: number, view: string, running: string[]) {
+    const last = this.drawn;
+    if (last.p !== p || last.view !== view || frame < last.frame || frame > last.frame + 1) return true;
+    if (frame === last.frame) return false;
+    return (
+      !running.length ||
+      running.some((key) => {
+        const el = this.media.get(key)?.source;
+        return this.presented.has(key) || !(el as HTMLVideoElement).requestVideoFrameCallback;
+      })
+    );
   }
   private getMedia(key: string, a: MediaAsset) {
     const url = mediaUrl(a);
@@ -62,11 +98,14 @@ export class BrowserPlayer {
         el.preload = "auto";
         el.playsInline = true;
         el.muted = true;
+        // Exports change pitch with speed, so the preview does too.
+        el.preservesPitch = false;
         el.onloadeddata = el.onseeked = this.request;
       } else el.onload = this.request;
       el.src = url;
       entry = { url, source: el, used: 0 };
       this.media.set(key, entry);
+      if (el instanceof HTMLVideoElement) this.watch(key, el);
     }
     entry.used = ++this.nextId;
     return entry.source;
@@ -80,15 +119,16 @@ export class BrowserPlayer {
       const active = new Set<string>();
       const frames = new Map<string, CanvasImageSource>();
       const solo = p.tracks.some((t) => t.solo);
+      const running: string[] = [];
       let waiting = false;
       for (const layer of stack) {
-        const { clip: c, asset: a, track, local } = layer;
+        const { clip: c, asset: a, track, local, under } = layer;
         if (!a || a.offline) continue;
         const el = this.getMedia(c.id, a);
         if (!el) continue;
         active.add(c.id);
         if (el instanceof HTMLVideoElement) {
-          const gain = level(c, track, local) * volume;
+          const gain = under ? 0 : level(c, track, local) * volume;
           el.muted = !a.has_audio || gain <= 0 || rate <= 0 || (solo && !track.solo);
           if (a.has_audio && rate > 0 && typeof AudioContext !== "undefined") {
             try {
@@ -98,10 +138,11 @@ export class BrowserPlayer {
               el.volume = clamp(gain, 0, 1);
             }
           } else el.volume = clamp(gain, 0, 1);
-          const speed = c.speed * rate;
+          // Browsers cannot play backwards. Those clips step from frame to frame.
+          const speed = c.freeze ? 0 : velocity(c, local) * rate;
           const run = speed >= 0.0625 && speed <= 16;
           if (!run && !el.paused) el.pause();
-          if (run && el.playbackRate !== speed) el.playbackRate = speed;
+          if (run && Math.abs(el.playbackRate - speed) > speed * 0.01) el.playbackRate = speed;
           const goal = clamp(layer.time, 0, Math.max(0, (el.duration || a.duration_us / SECOND) - 0.001));
           if (
             el.readyState >= 1 &&
@@ -122,7 +163,9 @@ export class BrowserPlayer {
             waiting = true;
             continue;
           }
-        } else if (!el.complete || !el.naturalWidth) {
+          if (!el.paused) running.push(c.id);
+        } else if (track.kind === "audio") continue;
+        else if (!el.complete || !el.naturalWidth) {
           waiting = true;
           continue;
         }
@@ -163,9 +206,14 @@ export class BrowserPlayer {
         this.metersActive = false;
         this.onLevels(blankLevels());
       }
-      if (!waiting) {
-        drawLayers(this.ctx, stack, frames);
-        monitorChanged(this.ctx.canvas);
+      const { canvas } = this.ctx;
+      const frame = Math.floor((t * p.settings.fps) / SECOND + 0.001);
+      const view = [canvas.width, canvas.height, ...frames.keys()].join();
+      if (!waiting && (rate <= 0 || this.due(p, frame, view, running))) {
+        this.drawn = { p, frame, view };
+        this.presented.clear();
+        drawLayers(this.ctx, stack, frames, p);
+        if (this.measured) monitorChanged(this.ctx.canvas);
         this.onPaint?.();
         this.onPaint = undefined;
       }
@@ -175,7 +223,8 @@ export class BrowserPlayer {
   }
   dispose() {
     this.disposed = true;
-    monitorClosed(this.ctx.canvas);
+    this.stopLut();
+    if (this.measured) monitorClosed(this.ctx.canvas);
     cancelAnimationFrame(this.schedule);
     this.media.forEach((entry, key) => this.unload(key, entry));
     this.mixer?.close();

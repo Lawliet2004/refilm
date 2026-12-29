@@ -22,10 +22,13 @@ import { createDemoProject, duration, emptyProject, formatSeconds, id } from "..
 import { validateProject } from "../../engine/media";
 import { readRecent, type Recent } from "../../engine/recent";
 import { commands } from "../../shortcuts";
+import { Guide } from "./Guide";
 import { patch, studio, useStudioStore as useStudio } from "../../store/useStudioStore";
 import { Modal, Select, Switch } from "../ui/Controls";
+import { AgentControl } from "./AgentControl";
 import { Assistant, Review } from "./Assistant";
 import { ExportModal } from "./Export";
+import { MulticamModal } from "./Multicam";
 import { HardwareDriversModal } from "./HardwareDriversModal";
 
 const close = () => studio().setDialog(null);
@@ -156,7 +159,9 @@ function Sequence({ create }: { create: boolean }) {
 }
 function SearchCommands({ shortcuts }: { shortcuts: boolean }) {
   const [filter, setFilter] = useState("");
-  const list = commands.filter((c) => (c.label + " " + c.keys).toLowerCase().includes(filter.toLowerCase()));
+  const list = commands.filter(
+    (c) => (c.keys || !shortcuts) && (c.label + " " + c.keys).toLowerCase().includes(filter.toLowerCase()),
+  );
   const [cursor, setCursor] = useState(0);
   const run = (i: number) => {
     if (list[i]) {
@@ -198,12 +203,12 @@ function SearchCommands({ shortcuts }: { shortcuts: boolean }) {
           <button
             id={"command-" + i}
             className={i === cursor ? "current" : ""}
-            key={c.keys}
+            key={c.label}
             onClick={() => run(i)}
             onPointerMove={() => setCursor(i)}
           >
             {c.label}
-            <kbd>{c.keys}</kbd>
+            {c.keys && <kbd>{c.keys}</kbd>}
           </button>
         ))}
         {!list.length && <p className="empty">No matching commands.</p>}
@@ -487,6 +492,8 @@ export function StudioModals() {
   const hardware = useStudio((s) => s.hardwareModalOpen);
   if (hardware) return <HardwareDriversModal />;
   switch (dialog) {
+    case "multicam":
+      return <MulticamModal />;
     case "new":
     case "sequence":
       return <Sequence create={dialog === "new"} />;
@@ -497,6 +504,8 @@ export function StudioModals() {
     case "commands":
     case "shortcuts":
       return <SearchCommands shortcuts={dialog === "shortcuts"} />;
+    case "guide":
+      return <Guide />;
     case "history":
       return <HistoryModal />;
     case "deleteMedia":
@@ -509,6 +518,8 @@ export function StudioModals() {
       return <ExportModal />;
     case "review":
       return <Review />;
+    case "agents":
+      return <AgentControl />;
     case "assistant":
       return <Assistant />;
     default:

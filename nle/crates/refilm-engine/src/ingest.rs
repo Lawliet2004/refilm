@@ -1,7 +1,9 @@
 use crate::media_cache::MediaCache;
 use crate::probe::generate_proxy;
 use crate::toolchain::{toolchain, Toolchain};
-use refilm_core::{new_id, MediaAsset, MediaKind, TimeUs, TranscriptSegment, TranscriptWord, US_PER_SEC};
+use refilm_core::{
+    new_id, MediaAsset, MediaKind, TimeUs, TranscriptSegment, TranscriptWord, US_PER_SEC,
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -283,7 +285,12 @@ where
             asset_id: asset.id.clone(),
             asset_name: asset.name.clone(),
             stage: "waveform".into(),
-            status: if result.waveform_ready { "done" } else { "error" }.into(),
+            status: if result.waveform_ready {
+                "done"
+            } else {
+                "error"
+            }
+            .into(),
             progress: 1.0,
             detail: None,
         });
@@ -306,7 +313,12 @@ where
             asset_id: asset.id.clone(),
             asset_name: asset.name.clone(),
             stage: "thumbnails".into(),
-            status: if result.thumbnails_ready { "done" } else { "error" }.into(),
+            status: if result.thumbnails_ready {
+                "done"
+            } else {
+                "error"
+            }
+            .into(),
             progress: 1.0,
             detail: None,
         });

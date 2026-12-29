@@ -1,27 +1,35 @@
 use crate::decoder::{DecodedFrame, FrameDecoder, RgbaFrame};
 use crate::gpu_drivers::GpuAdapterInfo;
 use crate::lut::{Lut3D, LutCache};
+use crate::plugins::{self, PluginRunner};
+use crate::software;
 use crate::text_render::TextRasterCache;
 use bytemuck::{Pod, Zeroable};
 use refilm_core::{
-    BlendMode, Clip, MediaAsset, MediaKind, Project, TextStyle, TimeUs, TrackKind, TransitionKind,
+    BlendMode, Clip, MaskMode, MaskShape, MediaAsset, MediaKind, Plugin, Project, TextStyle,
+    TimeUs, Track, TrackKind, TransitionKind,
 };
 use std::sync::{Arc, Mutex, RwLock};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct LayerUniforms {
-    transform_a: [f32; 4], // x, y, scale_x, scale_y
-    transform_b: [f32; 4], // cos_r, sin_r, opacity, dst_aspect
-    fit_anchor: [f32; 4],  // fit_scale_x, fit_scale_y, anchor_x, anchor_y
-    color_basic: [f32; 4], // exposure, contrast, saturation, temperature
-    color_tone: [f32; 4],  // tint, highlights, shadows, whites
-    color_extra: [f32; 4], // blacks, vibrance, vignette, sharpen
-    crop_params: [f32; 4], // left, right, top, bottom
-    fx_params: [f32; 4],   // crop_feather, blur_radius, chroma_strength, chroma_smooth
-    fx_extra: [f32; 4],    // key_r, key_g, key_b, lut_strength
-    trans_tex: [f32; 4],   // trans_mode, trans_progress, tex_w, tex_h
-    lut_info: [f32; 4],    // lut_size, 0, 0, 0
+pub(crate) struct LayerUniforms {
+    pub transform_a: [f32; 4], // x, y, scale_x, scale_y
+    pub transform_b: [f32; 4], // cos_r, sin_r, opacity, dst_aspect
+    pub fit_anchor: [f32; 4],  // fit_scale_x, fit_scale_y, anchor_x, anchor_y
+    pub color_basic: [f32; 4], // exposure, contrast, saturation, temperature
+    pub color_tone: [f32; 4],  // tint, highlights, shadows, whites
+    pub color_extra: [f32; 4], // blacks, vibrance, vignette, sharpen
+    pub crop_params: [f32; 4], // left, right, top, bottom
+    pub fx_params: [f32; 4],   // crop_feather, blur_radius, chroma_strength, chroma_smooth
+    pub fx_extra: [f32; 4],    // key_r, key_g, key_b, lut_strength
+    pub trans_tex: [f32; 4],   // trans_mode, trans_progress, tex_w, tex_h
+    pub lut_info: [f32; 4],    // lut_size, backdrop_mode, out_w, out_h
+    pub style_a: [f32; 4],     // glow, mosaic, rgb_split, grain
+    pub style_b: [f32; 4],     // invert, posterize, mirror, grain_seed
+    pub mask_a: [f32; 4],      // x, y, half_width, half_height (in picture heights)
+    pub mask_b: [f32; 4],      // cos, sin, feather, shape (0=none,1=rectangle,2=ellipse,3=line)
+    pub mask_c: [f32; 4],      // limits effects only, invert
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,6 +37,9 @@ enum LayerTextureKind {
     Rgba,
     Nv12,
 }
+
+/// Frames may sit a rounding error apart at 24 or 29.97 fps.
+const TOUCHING_US: TimeUs = 17_000;
 
 struct PooledLayerSlot {
     kind: LayerTextureKind,
@@ -49,6 +60,9 @@ struct PooledTarget {
     target_tex: wgpu::Texture,
     target_view: wgpu::TextureView,
     readback_buf: wgpu::Buffer,
+    /// A copy of the picture so far, for layers that depend on what is below.
+    backdrop_tex: wgpu::Texture,
+    backdrop_group: wgpu::BindGroup,
 }
 
 struct GpuPool {
@@ -61,12 +75,11 @@ struct GpuPipelines {
     rgba_multiply: wgpu::RenderPipeline,
     rgba_screen: wgpu::RenderPipeline,
     rgba_add: wgpu::RenderPipeline,
-    rgba_difference: wgpu::RenderPipeline,
     nv12_normal: wgpu::RenderPipeline,
     nv12_multiply: wgpu::RenderPipeline,
     nv12_screen: wgpu::RenderPipeline,
     nv12_add: wgpu::RenderPipeline,
-    nv12_difference: wgpu::RenderPipeline,
+    backdrop: wgpu::RenderPipeline,
 }
 
 pub struct GpuState {
@@ -77,8 +90,10 @@ pub struct GpuState {
     pub queue: wgpu::Queue,
     pipelines: GpuPipelines,
     bind_group_layout: wgpu::BindGroupLayout,
+    backdrop_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     identity_lut: Arc<Lut3D>,
+    plugins: PluginRunner,
     pool: Mutex<GpuPool>,
 }
 
@@ -132,7 +147,7 @@ fn blend_multiply() -> wgpu::BlendState {
 fn blend_screen() -> wgpu::BlendState {
     wgpu::BlendState {
         color: wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::SrcAlpha,
+            src_factor: wgpu::BlendFactor::One,
             dst_factor: wgpu::BlendFactor::OneMinusSrc,
             operation: wgpu::BlendOperation::Add,
         },
@@ -143,20 +158,9 @@ fn blend_screen() -> wgpu::BlendState {
 fn blend_add() -> wgpu::BlendState {
     wgpu::BlendState {
         color: wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::SrcAlpha,
+            src_factor: wgpu::BlendFactor::One,
             dst_factor: wgpu::BlendFactor::One,
             operation: wgpu::BlendOperation::Add,
-        },
-        alpha: wgpu::BlendComponent::OVER,
-    }
-}
-
-fn blend_difference() -> wgpu::BlendState {
-    wgpu::BlendState {
-        color: wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::SrcAlpha,
-            dst_factor: wgpu::BlendFactor::One,
-            operation: wgpu::BlendOperation::ReverseSubtract,
         },
         alpha: wgpu::BlendComponent::OVER,
     }
@@ -269,104 +273,41 @@ impl GpuState {
             ],
         });
 
+        let backdrop_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("backdrop-bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
+        });
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("composite-pipeline-layout"),
-            bind_group_layouts: &[&bind_group_layout],
+            bind_group_layouts: &[&bind_group_layout, &backdrop_layout],
             push_constant_ranges: &[],
         });
 
         let fmt = wgpu::TextureFormat::Rgba8Unorm;
+        let pipe = |entry: &str, blend: wgpu::BlendState| {
+            make_pipeline(&device, &pipeline_layout, &shader, entry, fmt, blend, entry)
+        };
+        let normal = wgpu::BlendState::ALPHA_BLENDING;
         let pipelines = GpuPipelines {
-            rgba_normal: make_pipeline(
-                &device,
-                &pipeline_layout,
-                &shader,
-                "fs_rgba",
-                fmt,
-                wgpu::BlendState::ALPHA_BLENDING,
-                "rgba-normal",
-            ),
-            rgba_multiply: make_pipeline(
-                &device,
-                &pipeline_layout,
-                &shader,
-                "fs_rgba",
-                fmt,
-                blend_multiply(),
-                "rgba-multiply",
-            ),
-            rgba_screen: make_pipeline(
-                &device,
-                &pipeline_layout,
-                &shader,
-                "fs_rgba",
-                fmt,
-                blend_screen(),
-                "rgba-screen",
-            ),
-            rgba_add: make_pipeline(
-                &device,
-                &pipeline_layout,
-                &shader,
-                "fs_rgba",
-                fmt,
-                blend_add(),
-                "rgba-add",
-            ),
-            rgba_difference: make_pipeline(
-                &device,
-                &pipeline_layout,
-                &shader,
-                "fs_rgba",
-                fmt,
-                blend_difference(),
-                "rgba-difference",
-            ),
-            nv12_normal: make_pipeline(
-                &device,
-                &pipeline_layout,
-                &shader,
-                "fs_nv12",
-                fmt,
-                wgpu::BlendState::ALPHA_BLENDING,
-                "nv12-normal",
-            ),
-            nv12_multiply: make_pipeline(
-                &device,
-                &pipeline_layout,
-                &shader,
-                "fs_nv12",
-                fmt,
-                blend_multiply(),
-                "nv12-multiply",
-            ),
-            nv12_screen: make_pipeline(
-                &device,
-                &pipeline_layout,
-                &shader,
-                "fs_nv12",
-                fmt,
-                blend_screen(),
-                "nv12-screen",
-            ),
-            nv12_add: make_pipeline(
-                &device,
-                &pipeline_layout,
-                &shader,
-                "fs_nv12",
-                fmt,
-                blend_add(),
-                "nv12-add",
-            ),
-            nv12_difference: make_pipeline(
-                &device,
-                &pipeline_layout,
-                &shader,
-                "fs_nv12",
-                fmt,
-                blend_difference(),
-                "nv12-difference",
-            ),
+            rgba_normal: pipe("fs_rgba", normal),
+            rgba_multiply: pipe("fs_rgba_weighed", blend_multiply()),
+            rgba_screen: pipe("fs_rgba_weighed", blend_screen()),
+            rgba_add: pipe("fs_rgba_weighed", blend_add()),
+            nv12_normal: pipe("fs_nv12", normal),
+            nv12_multiply: pipe("fs_nv12_weighed", blend_multiply()),
+            nv12_screen: pipe("fs_nv12_weighed", blend_screen()),
+            nv12_add: pipe("fs_nv12_weighed", blend_add()),
+            backdrop: pipe("fs_backdrop", normal),
         };
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -376,14 +317,17 @@ impl GpuState {
             ..Default::default()
         });
 
+        let plugins = PluginRunner::new(&device);
         Some(Self {
             instance,
+            plugins,
             adapter_name,
             adapter_info,
             device,
             queue,
             pipelines,
             bind_group_layout,
+            backdrop_layout,
             sampler,
             identity_lut: Arc::new(Lut3D::identity(2)),
             pool: Mutex::new(GpuPool {
@@ -555,6 +499,30 @@ impl GpuState {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
+        let backdrop_tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("backdrop"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let backdrop_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("backdrop-bg"),
+            layout: &self.backdrop_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(
+                    &backdrop_tex.create_view(&wgpu::TextureViewDescriptor::default()),
+                ),
+            }],
+        });
         PooledTarget {
             width,
             height,
@@ -562,36 +530,53 @@ impl GpuState {
             target_tex,
             target_view,
             readback_buf,
+            backdrop_tex,
+            backdrop_group,
         }
     }
 
-    fn pipeline_for(&self, kind: LayerTextureKind, blend: BlendMode) -> &wgpu::RenderPipeline {
-        match (kind, blend) {
-            (LayerTextureKind::Nv12, BlendMode::Normal) => &self.pipelines.nv12_normal,
-            (LayerTextureKind::Nv12, BlendMode::Multiply) => &self.pipelines.nv12_multiply,
-            (
-                LayerTextureKind::Nv12,
-                BlendMode::Screen | BlendMode::Overlay | BlendMode::SoftLight,
-            ) => &self.pipelines.nv12_screen,
-            (LayerTextureKind::Nv12, BlendMode::Add) => &self.pipelines.nv12_add,
-            (LayerTextureKind::Nv12, BlendMode::Difference) => &self.pipelines.nv12_difference,
-            (LayerTextureKind::Rgba, BlendMode::Normal) => &self.pipelines.rgba_normal,
-            (LayerTextureKind::Rgba, BlendMode::Multiply) => &self.pipelines.rgba_multiply,
-            (
-                LayerTextureKind::Rgba,
-                BlendMode::Screen | BlendMode::Overlay | BlendMode::SoftLight,
-            ) => &self.pipelines.rgba_screen,
-            (LayerTextureKind::Rgba, BlendMode::Add) => &self.pipelines.rgba_add,
-            (LayerTextureKind::Rgba, BlendMode::Difference) => &self.pipelines.rgba_difference,
+    fn pipeline_for(&self, kind: LayerTextureKind, layer: &RenderLayer) -> &wgpu::RenderPipeline {
+        let p = &self.pipelines;
+        if layer.adjustment {
+            return &p.backdrop;
+        }
+        let nv12 = kind == LayerTextureKind::Nv12;
+        let pick = |a, b| if nv12 { a } else { b };
+        match layer.blend {
+            BlendMode::Multiply => pick(&p.nv12_multiply, &p.rgba_multiply),
+            BlendMode::Screen => pick(&p.nv12_screen, &p.rgba_screen),
+            BlendMode::Add => pick(&p.nv12_add, &p.rgba_add),
+            // The shader reads the backdrop and mixes these itself.
+            BlendMode::Normal
+            | BlendMode::Overlay
+            | BlendMode::SoftLight
+            | BlendMode::Difference => pick(&p.nv12_normal, &p.rgba_normal),
         }
     }
 }
 
-struct RenderLayer {
-    frame: Arc<DecodedFrame>,
-    blend: BlendMode,
-    uniforms: LayerUniforms,
-    lut: Option<Arc<Lut3D>>,
+pub(crate) struct RenderLayer {
+    pub frame: Arc<DecodedFrame>,
+    /// Regrades the picture below instead of drawing its own.
+    pub adjustment: bool,
+    pub blend: BlendMode,
+    pub uniforms: LayerUniforms,
+    pub lut: Option<Arc<Lut3D>>,
+}
+
+impl RenderLayer {
+    fn reads_backdrop(&self) -> bool {
+        self.adjustment || backdrop_mode(self.blend) > 0.0
+    }
+}
+
+fn backdrop_mode(blend: BlendMode) -> f32 {
+    match blend {
+        BlendMode::Overlay => 1.0,
+        BlendMode::SoftLight => 2.0,
+        BlendMode::Difference => 3.0,
+        _ => 0.0,
+    }
 }
 
 fn compute_aspect_fit(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> (f32, f32) {
@@ -606,145 +591,219 @@ fn compute_aspect_fit(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> (f32, f
     }
 }
 
-fn eval_clip_transition(clip: &Clip, local_us: TimeUs) -> (f32, f32, f32, f32, f32) {
-    // Returns (opacity_mult, trans_mode, trans_progress, offset_x, scale_mult)
-    let mut op = 1.0f32;
-    let mut mode = 0.0f32;
-    let mut prog = 1.0f32;
-    let mut ox = 0.0f32;
-    let mut sm = 1.0f32;
-
-    if let Some(ref tr) = clip.transition_in {
-        if tr.duration_us > 0 && local_us < tr.duration_us {
-            let p = (local_us as f32 / tr.duration_us as f32).clamp(0.0, 1.0);
-            match tr.kind {
-                TransitionKind::CrossDissolve => op *= p,
-                TransitionKind::DipToBlack => {
-                    mode = 1.0;
-                    prog = p;
-                }
-                TransitionKind::DipToWhite => {
-                    mode = 2.0;
-                    prog = p;
-                }
-                TransitionKind::WipeLeft => {
-                    mode = 3.0;
-                    prog = p;
-                }
-                TransitionKind::WipeRight => {
-                    mode = 4.0;
-                    prog = p;
-                }
-                TransitionKind::WipeUp => {
-                    mode = 5.0;
-                    prog = p;
-                }
-                TransitionKind::WipeDown => {
-                    mode = 6.0;
-                    prog = p;
-                }
-                TransitionKind::PushLeft => {
-                    ox += 1.0 - p;
-                }
-                TransitionKind::Zoom => {
-                    sm *= 0.85 + 0.15 * p;
-                    op *= p;
-                }
-            }
+/// What a transition does to one clip at one moment.
+#[derive(Clone, Copy)]
+struct Moment {
+    opacity: f32,
+    mode: f32,
+    progress: f32,
+    shift: [f32; 2],
+    scale: f32,
+    blur: f32,
+}
+impl Default for Moment {
+    fn default() -> Self {
+        Self {
+            opacity: 1.0,
+            mode: 0.0,
+            progress: 1.0,
+            shift: [0.0; 2],
+            scale: 1.0,
+            blur: 0.0,
         }
     }
-
-    if let Some(ref tr) = clip.transition_out {
-        let rem = clip.duration_us - local_us;
-        if tr.duration_us > 0 && rem < tr.duration_us {
-            let p = (rem as f32 / tr.duration_us as f32).clamp(0.0, 1.0);
-            match tr.kind {
-                TransitionKind::CrossDissolve => op *= p,
-                TransitionKind::DipToBlack => {
-                    mode = 1.0;
-                    prog = prog.min(p);
-                }
-                TransitionKind::DipToWhite => {
-                    mode = 2.0;
-                    prog = prog.min(p);
-                }
-                TransitionKind::WipeLeft => {
-                    mode = 4.0;
-                    prog = prog.min(p);
-                }
-                TransitionKind::WipeRight => {
-                    mode = 3.0;
-                    prog = prog.min(p);
-                }
-                TransitionKind::WipeUp => {
-                    mode = 6.0;
-                    prog = prog.min(p);
-                }
-                TransitionKind::WipeDown => {
-                    mode = 5.0;
-                    prog = prog.min(p);
-                }
-                TransitionKind::PushLeft => {
-                    ox -= 1.0 - p;
-                }
-                TransitionKind::Zoom => {
-                    sm *= 1.0 + 0.15 * (1.0 - p);
-                    op *= p;
-                }
-            }
-        }
-    }
-
-    (op, mode, prog, ox, sm)
 }
 
-fn extract_fx_params(clip: &Clip) -> (f32, f32, f32, [f32; 3]) {
-    // Returns (blur_radius, chroma_strength, chroma_smooth, chroma_rgb)
-    let mut blur = 0.0f32;
-    let mut ck_strength = 0.0f32;
-    let mut ck_smooth = 0.12f32;
-    let mut ck_rgb = [0.0f32, 0.85f32, 0.2f32]; // classic green screen default
+/// The side a pushed clip arrives from.
+fn push_direction(kind: TransitionKind) -> Option<[f32; 2]> {
+    match kind {
+        TransitionKind::PushLeft => Some([1.0, 0.0]),
+        TransitionKind::PushRight => Some([-1.0, 0.0]),
+        TransitionKind::PushUp => Some([0.0, 1.0]),
+        TransitionKind::PushDown => Some([0.0, -1.0]),
+        _ => None,
+    }
+}
 
-    for fx in &clip.effects {
-        if !fx.enabled {
+fn active(clip: &Clip, local: TimeUs, leaving: bool) -> Option<(TransitionKind, f32)> {
+    let (tr, elapsed) = if leaving {
+        (clip.transition_out.as_ref()?, clip.duration_us - local)
+    } else {
+        (clip.transition_in.as_ref()?, local)
+    };
+    (tr.duration_us > 0 && (0..tr.duration_us).contains(&elapsed))
+        .then(|| (tr.kind, elapsed as f32 / tr.duration_us as f32))
+}
+
+/// Keep in sync with `transition` in app/src/engine/frame.ts.
+fn eval_clip_transition(clip: &Clip, local_us: TimeUs) -> Moment {
+    let mut m = Moment::default();
+    for leaving in [false, true] {
+        let Some((kind, p)) = active(clip, local_us, leaving) else {
+            continue;
+        };
+        if let Some(from) = push_direction(kind) {
+            let side = if leaving { p - 1.0 } else { 1.0 - p };
+            m.shift[0] += from[0] * side;
+            m.shift[1] += from[1] * side;
             continue;
         }
-        let kind = fx.kind.to_ascii_lowercase();
-        if kind.contains("blur") {
-            let r = fx
-                .params
-                .get("radius")
-                .or_else(|| fx.params.get("amount"))
-                .and_then(|v| v.as_f64())
-                .unwrap_or(4.0) as f32;
-            blur = blur.max(r.clamp(0.0, 32.0));
-        } else if kind.contains("chroma") || kind.contains("key") {
-            ck_strength = fx
-                .params
-                .get("similarity")
-                .or_else(|| fx.params.get("strength"))
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.32) as f32;
-            ck_smooth = fx
-                .params
-                .get("smoothness")
-                .and_then(|v| v.as_f64())
-                .unwrap_or(0.12) as f32;
-            if let Some(color_str) = fx.params.get("color").and_then(|v| v.as_str()) {
-                let s = color_str.trim().trim_start_matches('#');
-                if s.len() == 6 {
-                    if let (Ok(r), Ok(g), Ok(b)) = (
-                        u8::from_str_radix(&s[0..2], 16),
-                        u8::from_str_radix(&s[2..4], 16),
-                        u8::from_str_radix(&s[4..6], 16),
-                    ) {
-                        ck_rgb = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0];
-                    }
-                }
-            }
+        let mode = match (kind, leaving) {
+            (TransitionKind::DipToBlack, _) => 1.0,
+            (TransitionKind::DipToWhite, _) => 2.0,
+            (TransitionKind::WipeLeft, false) | (TransitionKind::WipeRight, true) => 3.0,
+            (TransitionKind::WipeRight, false) | (TransitionKind::WipeLeft, true) => 4.0,
+            (TransitionKind::WipeUp, false) | (TransitionKind::WipeDown, true) => 5.0,
+            (TransitionKind::WipeDown, false) | (TransitionKind::WipeUp, true) => 6.0,
+            (TransitionKind::Iris, _) => 7.0,
+            _ => 0.0,
+        };
+        if mode > 0.0 {
+            m.mode = mode;
+            m.progress = m.progress.min(p);
+            continue;
+        }
+        m.opacity *= p;
+        match kind {
+            TransitionKind::Zoom if leaving => m.scale *= 1.0 + 0.15 * (1.0 - p),
+            TransitionKind::Zoom => m.scale *= 0.85 + 0.15 * p,
+            TransitionKind::Blur => m.blur = 0.06 * (1.0 - p),
+            _ => {}
         }
     }
-    (blur, ck_strength, ck_smooth, ck_rgb)
+    m
+}
+
+/// At a cut, the clip on the other side stays visible beneath a transition,
+/// played from the media beyond its own edge. Dips cover the frame themselves,
+/// and a cut with a transition on both sides goes through black.
+fn beneath<'a>(track: &'a Track, clip: &Clip, local: TimeUs) -> Option<(&'a Clip, [f32; 2])> {
+    for leaving in [false, true] {
+        let Some((kind, p)) = active(clip, local, leaving) else {
+            continue;
+        };
+        if matches!(
+            kind,
+            TransitionKind::DipToBlack | TransitionKind::DipToWhite
+        ) {
+            continue;
+        }
+        let other = track.clips.iter().find(|o| {
+            o.id != clip.id
+                && o.enabled
+                && o.text.is_none()
+                && if leaving {
+                    o.transition_in.is_none()
+                        && (o.timeline_start_us - clip.timeline_end_us()).abs() <= TOUCHING_US
+                } else {
+                    o.transition_out.is_none()
+                        && (o.timeline_end_us() - clip.timeline_start_us).abs() <= TOUCHING_US
+                }
+        });
+        if let Some(other) = other {
+            let along = if leaving { p } else { -p };
+            let from = push_direction(kind).unwrap_or_default();
+            return Some((other, [from[0] * along, from[1] * along]));
+        }
+    }
+    None
+}
+
+/// The mask as the shaders read it. `aspect` is that of the clip's picture.
+pub(crate) fn mask_numbers(clip: &Clip, local: TimeUs, aspect: f32) -> [[f32; 4]; 3] {
+    let Some(m) = clip.mask else {
+        return [[0.0; 4]; 3];
+    };
+    let at = |name: &str, v: f32| clip.eval_property(&format!("mask.{name}"), local, v);
+    let (sin, cos) = at("rotation_deg", m.rotation_deg).to_radians().sin_cos();
+    let shape = match m.shape {
+        MaskShape::Rectangle => 1.0,
+        MaskShape::Ellipse => 2.0,
+        MaskShape::Line => 3.0,
+    };
+    let flag = |on: bool| f32::from(u8::from(on));
+    [
+        [
+            at("x", m.x),
+            at("y", m.y),
+            (at("width", m.width) * aspect * 0.5).max(0.0005),
+            (at("height", m.height) * 0.5).max(0.0005),
+        ],
+        [cos, sin, at("feather", m.feather).clamp(0.001, 0.5), shape],
+        [flag(m.mode == MaskMode::Effects), flag(m.invert), 0.0, 0.0],
+    ]
+}
+
+#[derive(Default)]
+struct Look {
+    blur: f32,
+    key: [f32; 5], // strength, smoothness, r, g, b
+    style_a: [f32; 4],
+    style_b: [f32; 4],
+}
+
+fn hex_rgb(text: &str) -> Option<[f32; 3]> {
+    let s = text.trim().trim_start_matches('#');
+    if s.len() != 6 || !s.is_ascii() {
+        return None;
+    }
+    let part = |i| Some(u8::from_str_radix(&s[i..i + 2], 16).ok()? as f32 / 255.0);
+    Some([part(0)?, part(2)?, part(4)?])
+}
+
+/// Read the effect stack. `amount` runs from 0 to 100 and can be animated with
+/// `effect.<id>.amount` keyframes. Keep in sync with `lookOf` in frame.ts.
+fn read_effects(clip: &Clip, local_us: TimeUs) -> Look {
+    let mut look = Look::default();
+    for fx in clip.effects.iter().filter(|fx| fx.enabled) {
+        let number = |name: &str, fallback: f32| {
+            let value = fx.params.get(name).and_then(|v| v.as_f64());
+            clip.eval_property(
+                &format!("effect.{}.{name}", fx.id),
+                local_us,
+                value.map_or(fallback, |v| v as f32),
+            )
+        };
+        let amount = || (number("amount", 50.0) / 100.0).clamp(0.0, 1.0);
+        let kind = fx.kind.to_ascii_lowercase().replace([' ', '-'], "_");
+        match kind.as_str() {
+            "glow" => look.style_a[0] = amount(),
+            "mosaic" => look.style_a[1] = amount(),
+            "rgb_split" => look.style_a[2] = amount(),
+            "grain" => {
+                look.style_a[3] = amount();
+                look.style_b[3] = ((local_us / 41_667) % 997) as f32 * 1.7;
+            }
+            "invert" => look.style_b[0] = amount(),
+            "posterize" => look.style_b[1] = amount(),
+            "mirror" => look.style_b[2] = 1.0,
+            k if k.contains("blur") => {
+                // Earlier projects stored a radius in pixels.
+                let radius = match fx.params.get("radius").and_then(|v| v.as_f64()) {
+                    Some(px) => px as f32 / 1080.0,
+                    None => amount() * 0.08,
+                };
+                look.blur = look.blur.max(radius.clamp(0.0, 0.2));
+            }
+            k if k.contains("key") || k.contains("chroma") => {
+                let [r, g, b] = fx
+                    .params
+                    .get("color")
+                    .and_then(|v| v.as_str())
+                    .and_then(hex_rgb)
+                    .unwrap_or([0.0, 0.85, 0.2]);
+                look.key = [
+                    number("similarity", 0.32).clamp(0.0, 1.0),
+                    number("smoothness", 0.12).clamp(0.0, 1.0),
+                    r,
+                    g,
+                    b,
+                ];
+            }
+            _ => {}
+        }
+    }
+    look
 }
 
 pub struct Compositor {
@@ -837,6 +896,7 @@ impl Compositor {
         let dst_aspect = (width as f32 / height.max(1) as f32).max(0.1);
         let layer = RenderLayer {
             frame,
+            adjustment: false,
             blend: BlendMode::Normal,
             lut: None,
             uniforms: LayerUniforms {
@@ -850,17 +910,24 @@ impl Compositor {
                 fx_params: [0.0; 4],
                 fx_extra: [0.0; 4],
                 trans_tex: [0.0, 1.0, fw as f32, fh as f32],
-                lut_info: [2.0, 0.0, 0.0, 0.0],
+                lut_info: [2.0, 0.0, width as f32, height as f32],
+                style_a: [0.0; 4],
+                style_b: [0.0; 4],
+                mask_a: [0.0; 4],
+                mask_b: [0.0; 4],
+                mask_c: [0.0; 4],
             },
         };
         let gpu_guard = self.gpu.read().unwrap();
         if let Some(ref gpu) = *gpu_guard {
             self.render_gpu_readback(gpu, &[layer], width, height)
         } else {
-            Ok(self.render_cpu(&[layer], width, height))
+            Ok(software::render(&[layer], width, height))
         }
     }
 
+    /// Render for viewing. A clip that cannot be read is left out, so one bad
+    /// file does not blank the whole picture.
     pub fn render_frame(
         &self,
         project: &Project,
@@ -868,7 +935,29 @@ impl Compositor {
         width: u32,
         height: u32,
     ) -> anyhow::Result<RgbaFrame> {
-        let layers = self.collect_layers(project, timeline_us, width, height)?;
+        self.render(project, timeline_us, width, height, false)
+    }
+
+    /// Render for delivery. Anything missing is an error.
+    pub fn render_final_frame(
+        &self,
+        project: &Project,
+        timeline_us: TimeUs,
+        width: u32,
+        height: u32,
+    ) -> anyhow::Result<RgbaFrame> {
+        self.render(project, timeline_us, width, height, true)
+    }
+
+    fn render(
+        &self,
+        project: &Project,
+        timeline_us: TimeUs,
+        width: u32,
+        height: u32,
+        strict: bool,
+    ) -> anyhow::Result<RgbaFrame> {
+        let layers = self.collect_layers(project, timeline_us, width, height, strict)?;
         if layers.is_empty() {
             return Ok(RgbaFrame::black(width, height));
         }
@@ -876,7 +965,7 @@ impl Compositor {
         if let Some(ref gpu) = *gpu_guard {
             self.render_gpu_readback(gpu, &layers, width, height)
         } else {
-            Ok(self.render_cpu(&layers, width, height))
+            Ok(software::render(&layers, width, height))
         }
     }
 
@@ -932,18 +1021,34 @@ impl Compositor {
         let Some(ref gpu) = *gpu_guard else {
             return Ok(false);
         };
-        let layers = self.collect_layers(project, timeline_us, width, height)?;
+        let layers = self.collect_layers(project, timeline_us, width, height, false)?;
+        // An outside view cannot be copied, which these layers need.
+        if layers.iter().any(RenderLayer::reads_backdrop) {
+            return Ok(false);
+        }
         let mut pool = gpu.pool.lock().unwrap();
+        self.prepare_target(gpu, &mut pool, width, height);
         self.upload_layers_into_pool(gpu, &mut pool.slots, &layers);
+        let target = pool.target.as_ref().unwrap();
 
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("direct-surface-encoder"),
             });
-        self.record_composite_pass(gpu, &pool.slots, &layers, target_view, &mut encoder);
+        self.record_composite_pass(gpu, &pool.slots, &layers, target, target_view, &mut encoder);
         gpu.queue.submit(Some(encoder.finish()));
         Ok(true)
+    }
+
+    fn prepare_target(&self, gpu: &GpuState, pool: &mut GpuPool, width: u32, height: u32) {
+        if !pool
+            .target
+            .as_ref()
+            .is_some_and(|t| t.width == width && t.height == height)
+        {
+            pool.target = Some(gpu.create_target(width, height));
+        }
     }
 
     fn collect_layers(
@@ -952,253 +1057,220 @@ impl Compositor {
         timeline_us: TimeUs,
         width: u32,
         height: u32,
+        strict: bool,
     ) -> anyhow::Result<Vec<RenderLayer>> {
-        let dst_aspect = (width as f32 / height.max(1) as f32).max(0.1);
         let mut layers: Vec<RenderLayer> = Vec::new();
-        let mut active_adjustment_grade: Option<&Clip> = None;
-
+        let of_kind = |kind| project.tracks.iter().filter(move |t| t.kind == kind);
         // Keep all text lanes above the video stack, including newly added V tracks.
-        for track in project
-            .tracks
-            .iter()
-            .filter(|t| t.kind == TrackKind::Video)
-            .chain(
-                project
-                    .tracks
-                    .iter()
-                    .filter(|t| t.kind == TrackKind::Subtitle),
-            )
-        {
-            if track.kind == TrackKind::Audio || !track.visible {
+        for track in of_kind(TrackKind::Video).chain(of_kind(TrackKind::Subtitle)) {
+            if !track.visible {
                 continue;
             }
             for clip in &track.clips {
                 if !clip.enabled || !clip.contains_timeline_us(timeline_us) {
                     continue;
                 }
-                let local_us = timeline_us - clip.timeline_start_us;
-
-                // Adjustment Layer: accumulates color grade onto all underlying layers
-                if clip.asset_id == "adjustment" {
-                    active_adjustment_grade = Some(clip);
-                    continue;
-                }
-
-                // Title / Caption / Subtitle GPU overlay
-                if clip.asset_id == "title"
-                    || clip.asset_id == "subtitle"
-                    || track.kind == TrackKind::Subtitle
-                {
-                    if let Some(ref text) = clip.text {
-                        let style = clip.text_style.clone().unwrap_or_else(|| {
-                            let mut s = TextStyle::default();
-                            if clip.asset_id == "title" {
-                                s.position_y = 0.50;
-                                s.font_size = 56.0;
-                                s.bg_opacity = 0.35;
-                            }
-                            s
-                        });
-                        let rgba = self
-                            .text_cache
-                            .render_text_overlay(text, &style, width, height);
-                        let (tr_op, tr_mode, tr_prog, tr_ox, tr_sm) =
-                            eval_clip_transition(clip, local_us);
-                        let x =
-                            clip.eval_property("transform.x", local_us, clip.transform.x) + tr_ox;
-                        let y = clip.eval_property("transform.y", local_us, clip.transform.y);
-                        let sx = clip.eval_property(
-                            "transform.scale_x",
-                            local_us,
-                            clip.transform.scale_x,
-                        ) * tr_sm;
-                        let sy = clip.eval_property(
-                            "transform.scale_y",
-                            local_us,
-                            clip.transform.scale_y,
-                        ) * tr_sm;
-                        let rot = clip
-                            .eval_property(
-                                "transform.rotation_deg",
-                                local_us,
-                                clip.transform.rotation_deg,
-                            )
-                            .to_radians();
-                        let opacity = clip.eval_property(
-                            "transform.opacity",
-                            local_us,
-                            clip.transform.opacity,
-                        ) * tr_op;
-
-                        layers.push(RenderLayer {
-                            frame: Arc::new(DecodedFrame::Rgba(rgba)),
-                            blend: clip.blend_mode,
-                            lut: None,
-                            uniforms: LayerUniforms {
-                                transform_a: [x, y, sx, sy],
-                                transform_b: [rot.cos(), rot.sin(), opacity, dst_aspect],
-                                fit_anchor: [
-                                    1.0,
-                                    1.0,
-                                    clip.transform.anchor_x,
-                                    clip.transform.anchor_y,
-                                ],
-                                color_basic: [0.0, 1.0, 1.0, 0.0],
-                                color_tone: [0.0; 4],
-                                color_extra: [0.0; 4],
-                                crop_params: [
-                                    clip.crop.left,
-                                    clip.crop.right,
-                                    clip.crop.top,
-                                    clip.crop.bottom,
-                                ],
-                                fx_params: [clip.crop.feather, 0.0, 0.0, 0.0],
-                                fx_extra: [0.0; 4],
-                                trans_tex: [tr_mode, tr_prog, width as f32, height as f32],
-                                lut_info: [2.0, 0.0, 0.0, 0.0],
-                            },
-                        });
+                let local = timeline_us - clip.timeline_start_us;
+                let mut place = |clip: &Clip, local: TimeUs, moment: Moment| {
+                    match self.layer_for(project, clip, local, moment, width, height) {
+                        Ok(layer) => layers.extend(layer),
+                        Err(e) if strict => return Err(e),
+                        Err(e) => tracing::warn!("{} is not available: {e}", clip.name),
                     }
-                    continue;
-                }
-
-                let Some(src_us) = clip.timeline_to_source_us(timeline_us) else {
-                    continue;
+                    Ok(())
                 };
-                let Some(asset) = project.find_asset(&clip.asset_id) else {
-                    continue;
-                };
-                if asset.kind == MediaKind::Audio {
-                    continue;
-                }
-                let is_image = asset.kind == MediaKind::Image;
-                let frame = self.decoder.decode_native_frame(
-                    asset.path_for_playback(project.use_proxies),
-                    src_us,
-                    asset.width,
-                    asset.height,
-                    asset.fps,
-                    width,
-                    height,
-                    is_image,
-                )?;
-                let fw = frame.width();
-                let fh = frame.height();
-
-                let (tr_op, tr_mode, tr_prog, tr_ox, tr_sm) = eval_clip_transition(clip, local_us);
-                let x = clip.eval_property("transform.x", local_us, clip.transform.x) + tr_ox;
-                let y = clip.eval_property("transform.y", local_us, clip.transform.y);
-                let sx = clip.eval_property("transform.scale_x", local_us, clip.transform.scale_x)
-                    * tr_sm;
-                let sy = clip.eval_property("transform.scale_y", local_us, clip.transform.scale_y)
-                    * tr_sm;
-                let rot = clip
-                    .eval_property(
-                        "transform.rotation_deg",
-                        local_us,
-                        clip.transform.rotation_deg,
-                    )
-                    .to_radians();
-                let opacity =
-                    clip.eval_property("transform.opacity", local_us, clip.transform.opacity)
-                        * tr_op;
-
-                let (fit_x, fit_y) = compute_aspect_fit(fw, fh, width, height);
-                let (blur, ck_strength, ck_smooth, ck_rgb) = extract_fx_params(clip);
-
-                let lut = clip
-                    .color
-                    .lut_path
-                    .as_deref()
-                    .and_then(|p| self.lut_cache.load(p));
-                let lut_strength = if lut.is_some() {
-                    clip.color.lut_strength.clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
-                let lut_size = lut.as_ref().map(|l| l.size as f32).unwrap_or(2.0);
-
-                layers.push(RenderLayer {
-                    frame,
-                    blend: clip.blend_mode,
-                    lut,
-                    uniforms: LayerUniforms {
-                        transform_a: [x, y, sx, sy],
-                        transform_b: [rot.cos(), rot.sin(), opacity, dst_aspect],
-                        fit_anchor: [
-                            fit_x,
-                            fit_y,
-                            clip.transform.anchor_x,
-                            clip.transform.anchor_y,
-                        ],
-                        color_basic: [
-                            clip.eval_property("color.exposure", local_us, clip.color.exposure),
-                            clip.eval_property("color.contrast", local_us, clip.color.contrast),
-                            clip.eval_property("color.saturation", local_us, clip.color.saturation),
-                            clip.eval_property(
-                                "color.temperature",
-                                local_us,
-                                clip.color.temperature,
-                            ),
-                        ],
-                        color_tone: [
-                            clip.color.tint,
-                            clip.color.highlights,
-                            clip.color.shadows,
-                            clip.color.whites,
-                        ],
-                        color_extra: [
-                            clip.color.blacks,
-                            clip.color.vibrance,
-                            clip.color.vignette,
-                            clip.color.sharpen,
-                        ],
-                        crop_params: [
-                            clip.crop.left,
-                            clip.crop.right,
-                            clip.crop.top,
-                            clip.crop.bottom,
-                        ],
-                        fx_params: [clip.crop.feather, blur, ck_strength, ck_smooth],
-                        fx_extra: [ck_rgb[0], ck_rgb[1], ck_rgb[2], lut_strength],
-                        trans_tex: [tr_mode, tr_prog, fw as f32, fh as f32],
-                        lut_info: [lut_size, 0.0, 0.0, 0.0],
-                    },
-                });
-            }
-        }
-
-        // Apply active Adjustment Layer grade cleanly onto underlying video layers
-        if let Some(adj) = active_adjustment_grade {
-            let adj_lut = adj
-                .color
-                .lut_path
-                .as_deref()
-                .and_then(|p| self.lut_cache.load(p));
-            for layer in &mut layers {
-                layer.uniforms.color_basic[0] += adj.color.exposure;
-                layer.uniforms.color_basic[1] *= adj.color.contrast;
-                layer.uniforms.color_basic[2] *= adj.color.saturation;
-                layer.uniforms.color_basic[3] += adj.color.temperature;
-                layer.uniforms.color_tone[0] += adj.color.tint;
-                layer.uniforms.color_tone[1] += adj.color.highlights;
-                layer.uniforms.color_tone[2] += adj.color.shadows;
-                layer.uniforms.color_tone[3] += adj.color.whites;
-                layer.uniforms.color_extra[0] += adj.color.blacks;
-                layer.uniforms.color_extra[1] += adj.color.vibrance;
-                layer.uniforms.color_extra[2] += adj.color.vignette;
-                layer.uniforms.color_extra[3] += adj.color.sharpen;
-                if layer.lut.is_none() {
-                    if let Some(ref l) = adj_lut {
-                        layer.lut = Some(Arc::clone(l));
-                        layer.uniforms.fx_extra[3] = adj.color.lut_strength.clamp(0.0, 1.0);
-                        layer.uniforms.lut_info[0] = l.size as f32;
+                if clip.text.is_none() {
+                    if let Some((other, shift)) = beneath(track, clip, local) {
+                        let still = Moment {
+                            shift,
+                            ..Moment::default()
+                        };
+                        place(other, timeline_us - other.timeline_start_us, still)?;
                     }
                 }
+                place(clip, local, eval_clip_transition(clip, local))?;
             }
         }
-
         Ok(layers)
+    }
+
+    fn layer_for(
+        &self,
+        project: &Project,
+        clip: &Clip,
+        local: TimeUs,
+        mut moment: Moment,
+        width: u32,
+        height: u32,
+    ) -> anyhow::Result<Option<RenderLayer>> {
+        let adjustment = clip.asset_id == "adjustment";
+        let frame = if adjustment {
+            Arc::new(DecodedFrame::Rgba(RgbaFrame::black(1, 1)))
+        } else if let Some(text) = &clip.text {
+            let style = clip.text_style.clone().unwrap_or_else(|| {
+                let mut s = TextStyle::default();
+                if clip.asset_id == "title" {
+                    s.position_y = 0.50;
+                    s.font_size = 56.0;
+                    s.bg_opacity = 0.35;
+                }
+                s
+            });
+            let motion = style.animation.at(local, clip.duration_us);
+            moment.opacity *= motion.opacity;
+            moment.shift[1] += motion.offset_y;
+            moment.scale *= motion.scale;
+            Arc::new(DecodedFrame::Rgba(self.text_cache.render_text_overlay(
+                text,
+                &style,
+                motion.reveal,
+                width,
+                height,
+            )))
+        } else {
+            let Some(asset) = project.find_asset(&clip.asset_id) else {
+                return Ok(None);
+            };
+            if asset.kind == MediaKind::Audio {
+                return Ok(None);
+            }
+            // A transition can ask for media past the end. Hold the last frame.
+            let last = if asset.duration_us > 0 && asset.kind == MediaKind::Video {
+                let frame = (1_000_000.0 / asset.fps.max(1.0)) as TimeUs;
+                (asset.duration_us - frame).max(0)
+            } else {
+                TimeUs::MAX
+            };
+            self.decoder.decode_native_frame(
+                asset.path_for_playback(project.use_proxies),
+                clip.source_us_at(local).min(last),
+                asset.width,
+                asset.height,
+                asset.fps,
+                width,
+                height,
+                asset.kind == MediaKind::Image,
+            )?
+        };
+        // Generated layers cover the frame. Media is fitted inside it.
+        let generated = adjustment || clip.text.is_some();
+        let (fw, fh) = if generated {
+            (width, height)
+        } else {
+            (frame.width(), frame.height())
+        };
+        let frame = self.with_plugins(project, clip, local, frame)?;
+        let [mask_a, mask_b, mask_c] = mask_numbers(clip, local, fw as f32 / fh.max(1) as f32);
+        let (fit_x, fit_y) = compute_aspect_fit(fw, fh, width, height);
+        let t = &clip.transform;
+        let c = &clip.color;
+        let tf = |name: &str, v: f32| clip.eval_property(&format!("transform.{name}"), local, v);
+        let col = |name: &str, v: f32| clip.eval_property(&format!("color.{name}"), local, v);
+        // Positive angles turn clockwise. Clip space points up, hence the sign.
+        let rot = -tf("rotation_deg", t.rotation_deg).to_radians();
+        let look = read_effects(clip, local);
+        let lut = c.lut_path.as_deref().and_then(|p| self.lut_cache.load(p));
+        let lut_strength = if lut.is_some() {
+            c.lut_strength.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let uniforms = LayerUniforms {
+            transform_a: [
+                tf("x", t.x) + moment.shift[0],
+                tf("y", t.y) + moment.shift[1],
+                tf("scale_x", t.scale_x) * moment.scale,
+                tf("scale_y", t.scale_y) * moment.scale,
+            ],
+            transform_b: [
+                rot.cos(),
+                rot.sin(),
+                tf("opacity", t.opacity).clamp(0.0, 1.0) * moment.opacity,
+                (width as f32 / height.max(1) as f32).max(0.1),
+            ],
+            fit_anchor: [fit_x, fit_y, t.anchor_x, t.anchor_y],
+            color_basic: [
+                col("exposure", c.exposure),
+                col("contrast", c.contrast),
+                col("saturation", c.saturation),
+                col("temperature", c.temperature),
+            ],
+            color_tone: [
+                col("tint", c.tint),
+                col("highlights", c.highlights),
+                col("shadows", c.shadows),
+                col("whites", c.whites),
+            ],
+            color_extra: [
+                col("blacks", c.blacks),
+                col("vibrance", c.vibrance),
+                col("vignette", c.vignette),
+                col("sharpen", c.sharpen),
+            ],
+            crop_params: [
+                clip.crop.left,
+                clip.crop.right,
+                clip.crop.top,
+                clip.crop.bottom,
+            ],
+            fx_params: [
+                clip.crop.feather,
+                look.blur.max(moment.blur),
+                look.key[0],
+                look.key[1],
+            ],
+            fx_extra: [look.key[2], look.key[3], look.key[4], lut_strength],
+            trans_tex: [moment.mode, moment.progress, fw as f32, fh as f32],
+            lut_info: [
+                lut.as_ref().map_or(2.0, |l| l.size as f32),
+                backdrop_mode(clip.blend_mode),
+                width as f32,
+                height as f32,
+            ],
+            style_a: look.style_a,
+            style_b: look.style_b,
+            mask_a,
+            mask_b,
+            mask_c,
+        };
+        Ok(Some(RenderLayer {
+            frame,
+            adjustment,
+            blend: clip.blend_mode,
+            uniforms,
+            lut,
+        }))
+    }
+
+    /// Run the user's own effects on the clip's picture. They need a graphics
+    /// adapter, and an adjustment layer has no picture of its own.
+    fn with_plugins(
+        &self,
+        project: &Project,
+        clip: &Clip,
+        local: TimeUs,
+        frame: Arc<DecodedFrame>,
+    ) -> anyhow::Result<Arc<DecodedFrame>> {
+        if clip.asset_id == "adjustment" || project.plugins.is_empty() {
+            return Ok(frame);
+        }
+        let jobs = plugins::jobs(project, clip, local, frame.width(), frame.height());
+        let guard = self.gpu.read().unwrap();
+        let (Some(gpu), false) = (guard.as_ref(), jobs.is_empty()) else {
+            return Ok(frame);
+        };
+        let done = gpu
+            .plugins
+            .run(&gpu.device, &gpu.queue, &frame.to_rgba(), &jobs)?;
+        Ok(Arc::new(DecodedFrame::Rgba(done)))
+    }
+
+    /// Compile a plugin without using it, to explain what is wrong with it.
+    pub fn check_plugin(&self, plugin: &Plugin) -> Result<(), String> {
+        match self.gpu.read().unwrap().as_ref() {
+            Some(gpu) => gpu.plugins.build(&gpu.device, plugin).map(drop),
+            None => Err("Plugins need a graphics adapter".into()),
+        }
     }
 
     fn upload_layers_into_pool(
@@ -1335,28 +1407,46 @@ impl Compositor {
         gpu: &GpuState,
         slots: &[PooledLayerSlot],
         layers: &[RenderLayer],
+        target: &PooledTarget,
         target_view: &wgpu::TextureView,
         encoder: &mut wgpu::CommandEncoder,
     ) {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("composite-pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target_view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-        for (i, layer) in layers.iter().enumerate() {
-            let slot = &slots[i];
-            let pipe = gpu.pipeline_for(slot.kind, layer.blend);
-            pass.set_pipeline(pipe);
+        let begin = |encoder: &mut wgpu::CommandEncoder, load| {
+            encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("composite-pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                })
+                .forget_lifetime()
+        };
+        let mut pass = begin(encoder, wgpu::LoadOp::Clear(wgpu::Color::BLACK));
+        for (slot, layer) in slots.iter().zip(layers) {
+            if layer.reads_backdrop() {
+                drop(pass);
+                encoder.copy_texture_to_texture(
+                    target.target_tex.as_image_copy(),
+                    target.backdrop_tex.as_image_copy(),
+                    wgpu::Extent3d {
+                        width: target.width,
+                        height: target.height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                pass = begin(encoder, wgpu::LoadOp::Load);
+            }
+            pass.set_pipeline(gpu.pipeline_for(slot.kind, layer));
             pass.set_bind_group(0, &slot.bind_group, &[]);
+            pass.set_bind_group(1, &target.backdrop_group, &[]);
             pass.draw(0..6, 0..1);
         }
     }
@@ -1369,14 +1459,7 @@ impl Compositor {
         height: u32,
     ) -> anyhow::Result<RgbaFrame> {
         let mut pool = gpu.pool.lock().unwrap();
-        let needs_target = match &pool.target {
-            Some(t) => t.width != width || t.height != height,
-            None => true,
-        };
-        if needs_target {
-            pool.target = Some(gpu.create_target(width, height));
-        }
-
+        self.prepare_target(gpu, &mut pool, width, height);
         self.upload_layers_into_pool(gpu, &mut pool.slots, layers);
         let target = pool.target.as_ref().unwrap();
 
@@ -1386,7 +1469,14 @@ impl Compositor {
                 label: Some("composite-encoder"),
             });
 
-        self.record_composite_pass(gpu, &pool.slots, layers, &target.target_view, &mut encoder);
+        self.record_composite_pass(
+            gpu,
+            &pool.slots,
+            layers,
+            target,
+            &target.target_view,
+            &mut encoder,
+        );
 
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
@@ -1443,35 +1533,6 @@ impl Compositor {
             height,
             data: out,
         })
-    }
-
-    fn render_cpu(&self, layers: &[RenderLayer], width: u32, height: u32) -> RgbaFrame {
-        let mut out = RgbaFrame::black(width, height);
-        for layer in layers {
-            let rgba = layer.frame.to_rgba();
-            let opacity = layer.uniforms.transform_b[2].clamp(0.0, 1.0);
-            let exp_mult = 2.0f32.powf(layer.uniforms.color_basic[0]);
-            let contrast = layer.uniforms.color_basic[1];
-            let copy_w = width.min(rgba.width) as usize;
-            let copy_h = height.min(rgba.height) as usize;
-            for py in 0..copy_h {
-                for px in 0..copy_w {
-                    let si = (py * rgba.width as usize + px) * 4;
-                    let di = (py * width as usize + px) * 4;
-                    let a = (rgba.data[si + 3] as f32 / 255.0) * opacity;
-                    let inv = 1.0 - a;
-                    for c in 0..3 {
-                        let mut v = (rgba.data[si + c] as f32 / 255.0) * exp_mult;
-                        v = (v - 0.5) * contrast + 0.5;
-                        let s = v.clamp(0.0, 1.0);
-                        let d = out.data[di + c] as f32 / 255.0;
-                        out.data[di + c] = ((s * a + d * inv).clamp(0.0, 1.0) * 255.0) as u8;
-                    }
-                    out.data[di + 3] = 255;
-                }
-            }
-        }
-        out
     }
 
     pub fn encode_png(frame: &RgbaFrame) -> anyhow::Result<Vec<u8>> {

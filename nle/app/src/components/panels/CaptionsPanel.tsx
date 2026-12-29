@@ -1,3 +1,4 @@
+import { localFor } from "../../engine/timing";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { AudioWave, CaptionBox } from "../ui/StudioIcons";
@@ -37,6 +38,8 @@ export async function addText(text: string, caption = false, style = titleStyle(
     ?.clips.find((c) => !track!.clips.some((old) => old.id === c.id));
   if (clip) {
     await s.select([clip.id]);
+    // An animated title starts out invisible. Show it once it has arrived.
+    if (style.animation && style.animation !== "none") await s.seek(at + clip.duration_us / 2);
     patch({ inspector: "Text", inspectorOpen: true, focusedPanel: "inspector" });
     requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".text-editor")?.select());
   }
@@ -82,7 +85,9 @@ export function timelineCaptions(p: Project) {
       for (const c of t.clips) {
         if (!c.enabled || c.audio.muted || (s.clip_id ? c.id !== s.clip_id : c.asset_id !== s.asset_id))
           continue;
-        const when = (us: number) => c.timeline_start_us + Math.round((us - c.source_in_us) / c.speed);
+        // Speech played backwards cannot be read along with.
+        if (c.reverse || c.freeze) continue;
+        const when = (us: number) => c.timeline_start_us + Math.round(localFor(c, us - c.source_in_us));
         const start_us = Math.max(c.timeline_start_us, when(s.start_us));
         const end_us = Math.min(endOf(c), when(s.end_us));
         const key = [start_us, end_us, s.text].join("/");

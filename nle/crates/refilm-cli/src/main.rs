@@ -5,13 +5,18 @@ use refilm_core::{
     format_timecode, parse_timecode, ColorGrade, Command, CommandOrigin, Project, ProjectStore,
     TrackKind,
 };
-use refilm_engine::{export_project, generate_proxy, probe_media, Compositor, ExportOptions, FrameDecoder};
+use refilm_engine::{
+    export_project, generate_proxy, probe_media, Compositor, ExportOptions, FrameDecoder,
+};
 use refilm_ipc::{default_socket_path, send_request, IpcRequest};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Parser)]
-#[command(name = "refilm", about = "ReFilm NLE terminal controller (live GUI IPC or headless project file)")]
+#[command(
+    name = "refilm",
+    about = "ReFilm NLE terminal controller (live GUI IPC or headless project file)"
+)]
 struct Cli {
     /// Operate headlessly on a .refilm project file instead of the live running GUI.
     #[arg(short, long, global = true)]
@@ -337,7 +342,15 @@ async fn run_live(cli: &Cli, sock: &PathBuf) -> anyhow::Result<()> {
             let lines: Vec<String> = proj
                 .tracks
                 .iter()
-                .map(|t| format!("{}  {:6}  {:?}  ({} clips)", t.id, t.name, t.kind, t.clips.len()))
+                .map(|t| {
+                    format!(
+                        "{}  {:6}  {:?}  ({} clips)",
+                        t.id,
+                        t.name,
+                        t.kind,
+                        t.clips.len()
+                    )
+                })
                 .collect();
             print_out(
                 cli.json,
@@ -367,19 +380,36 @@ async fn run_live(cli: &Cli, sock: &PathBuf) -> anyhow::Result<()> {
                 },
             )
             .await?;
-            print_out(cli.json, &v, &format!("Playhead set to {}", format_timecode(us)));
+            print_out(
+                cli.json,
+                &v,
+                &format!("Playhead set to {}", format_timecode(us)),
+            );
         }
         TopCmd::Undo => {
-            let v = send_request(sock, &IpcRequest::Undo { origin: CommandOrigin::Cli }).await?;
+            let v = send_request(
+                sock,
+                &IpcRequest::Undo {
+                    origin: CommandOrigin::Cli,
+                },
+            )
+            .await?;
             print_out(cli.json, &v, "Undone.");
         }
         TopCmd::Redo => {
-            let v = send_request(sock, &IpcRequest::Redo { origin: CommandOrigin::Cli }).await?;
+            let v = send_request(
+                sock,
+                &IpcRequest::Redo {
+                    origin: CommandOrigin::Cli,
+                },
+            )
+            .await?;
             print_out(cli.json, &v, "Redone.");
         }
         TopCmd::Checkpoint { cmd } => match cmd {
             CheckpointCmd::Create { name } => {
-                let v = send_request(sock, &IpcRequest::CreateCheckpoint { name: name.clone() }).await?;
+                let v = send_request(sock, &IpcRequest::CreateCheckpoint { name: name.clone() })
+                    .await?;
                 print_out(cli.json, &v, &format!("Checkpoint '{name}' created."));
             }
             CheckpointCmd::Restore { name } => {
@@ -454,7 +484,11 @@ async fn run_headless(cli: &Cli, proj_path: &PathBuf) -> anyhow::Result<()> {
     let mut store = ProjectStore::load_from_file(proj_path)?;
     match &cli.command {
         TopCmd::Ping => {
-            print_out(cli.json, &serde_json::json!({ "mode": "headless" }), "Headless mode OK");
+            print_out(
+                cli.json,
+                &serde_json::json!({ "mode": "headless" }),
+                "Headless mode OK",
+            );
         }
         TopCmd::Project {
             cmd: ProjectCmd::Info,
@@ -557,7 +591,11 @@ async fn run_headless(cli: &Cli, proj_path: &PathBuf) -> anyhow::Result<()> {
             print_out(
                 cli.json,
                 &serde_json::json!({ "saved": out.display().to_string(), "gpu": comp.is_gpu_accelerated() }),
-                &format!("Rendered frame at {} -> {}", format_timecode(t), out.display()),
+                &format!(
+                    "Rendered frame at {} -> {}",
+                    format_timecode(t),
+                    out.display()
+                ),
             );
         }
         TopCmd::Render { out, crf, preset } => {

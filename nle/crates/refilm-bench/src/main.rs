@@ -5,7 +5,13 @@ use std::process::Command as SysCommand;
 use std::sync::Arc;
 use std::time::Instant;
 
-fn ensure_test_clip(path: &str, width: u32, height: u32, fps: u32, secs: u32) -> anyhow::Result<()> {
+fn ensure_test_clip(
+    path: &str,
+    width: u32,
+    height: u32,
+    fps: u32,
+    secs: u32,
+) -> anyhow::Result<()> {
     if Path::new(path).exists() {
         return Ok(());
     }
@@ -39,7 +45,12 @@ fn ensure_test_clip(path: &str, width: u32, height: u32, fps: u32, secs: u32) ->
     Ok(())
 }
 
-fn build_3_layer_project(clip_path: &str, width: u32, height: u32, fps: f64) -> anyhow::Result<Project> {
+fn build_3_layer_project(
+    clip_path: &str,
+    width: u32,
+    height: u32,
+    fps: f64,
+) -> anyhow::Result<Project> {
     let mut store = ProjectStore::new(Project::new("Bench"));
     let asset = probe_media(clip_path)?;
     let asset_id = asset.id.clone();
@@ -97,7 +108,13 @@ fn build_3_layer_project(clip_path: &str, width: u32, height: u32, fps: f64) -> 
         color.saturation = 1.2;
         color.temperature = 0.1;
         color.vignette = 0.25;
-        store.dispatch(Command::UpdateColor { clip_id: clip_id.clone(), color }, CommandOrigin::Cli)?;
+        store.dispatch(
+            Command::UpdateColor {
+                clip_id: clip_id.clone(),
+                color,
+            },
+            CommandOrigin::Cli,
+        )?;
 
         if idx > 0 {
             let mut tr = refilm_core::Transform::default();
@@ -105,14 +122,27 @@ fn build_3_layer_project(clip_path: &str, width: u32, height: u32, fps: f64) -> 
             tr.scale_y = 0.4;
             tr.x = if idx == 1 { -0.25 } else { 0.25 };
             tr.opacity = 0.85;
-            store.dispatch(Command::UpdateTransform { clip_id, transform: tr }, CommandOrigin::Cli)?;
+            store.dispatch(
+                Command::UpdateTransform {
+                    clip_id,
+                    transform: tr,
+                },
+                CommandOrigin::Cli,
+            )?;
         }
     }
 
     Ok(store.project().clone())
 }
 
-fn bench_profile(label: &str, path: &str, width: u32, height: u32, fps: f64, frames: usize) -> anyhow::Result<()> {
+fn bench_profile(
+    label: &str,
+    path: &str,
+    width: u32,
+    height: u32,
+    fps: f64,
+    frames: usize,
+) -> anyhow::Result<()> {
     println!("\n=== {label} ({width}x{height} @ {fps:.0}fps) ===");
 
     // 1. Legacy subprocess baseline (5 frames to keep benchmark fast)
@@ -138,7 +168,8 @@ fn bench_profile(label: &str, path: &str, width: u32, height: u32, fps: f64, fra
     let t_dec = Instant::now();
     for i in 0..frames {
         let t_us = ((i as f64 / fps) * US_PER_SEC as f64).round() as i64;
-        let _ = decoder.decode_native_frame(path, t_us, width, height, fps, width, height, false)?;
+        let _ =
+            decoder.decode_native_frame(path, t_us, width, height, fps, width, height, false)?;
     }
     let dec_total = t_dec.elapsed().as_secs_f64();
     let dec_ms = (dec_total * 1000.0) / frames as f64;
@@ -153,7 +184,8 @@ fn bench_profile(label: &str, path: &str, width: u32, height: u32, fps: f64, fra
     let t_hit = Instant::now();
     for i in 0..frames {
         let t_us = ((i as f64 / fps) * US_PER_SEC as f64).round() as i64;
-        let _ = decoder.decode_native_frame(path, t_us, width, height, fps, width, height, false)?;
+        let _ =
+            decoder.decode_native_frame(path, t_us, width, height, fps, width, height, false)?;
     }
     let hit_us = t_hit.elapsed().as_micros() as f64 / frames as f64;
     println!(

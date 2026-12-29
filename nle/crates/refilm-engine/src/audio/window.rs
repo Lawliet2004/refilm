@@ -107,8 +107,8 @@ struct Work {
     order: i64,
 }
 fn source_us(c: &Clip, t: TimeUs) -> i64 {
-    c.source_in_us
-        .saturating_add(((t - c.timeline_start_us).max(0) as f64 * c.speed).floor() as i64)
+    let local = (t - c.timeline_start_us).max(0) as f64;
+    c.source_in_us + c.source_offset(local).floor() as i64
 }
 fn plan(p: &Project, from: TimeUs, to: TimeUs, rate: u32) -> Vec<Work> {
     let solo = p
@@ -129,7 +129,7 @@ fn plan(p: &Project, from: TimeUs, to: TimeUs, rate: u32) -> Vec<Work> {
             if c.timeline_start_us >= to {
                 break;
             }
-            if !c.enabled || c.audio.muted || c.timeline_end_us() <= from {
+            if !c.enabled || c.freeze || c.audio.muted || c.timeline_end_us() <= from {
                 continue;
             }
             let Some(a) = p
@@ -140,18 +140,24 @@ fn plan(p: &Project, from: TimeUs, to: TimeUs, rate: u32) -> Vec<Work> {
             };
             let start = from.max(c.timeline_start_us);
             let end = to.min(c.timeline_end_us());
-            let first = source_us(c, start).max(0);
-            let last = source_us(c, end - 1).min(a.duration_us.max(1) - 1);
+            let (from_us, to_us) = (source_us(c, start), source_us(c, end - 1));
+            let first = from_us.min(to_us).max(0);
+            let last = from_us.max(to_us).min(a.duration_us.max(1) - 1);
             if first > last {
                 continue;
             }
             for block in first / CHUNK_US..=last / CHUNK_US {
+                // When this block is first heard, whichever way the clip runs.
+                let edge = if c.reverse {
+                    (block + 1) * CHUNK_US
+                } else {
+                    block * CHUNK_US
+                };
+                let heard = c.local_for_offset((edge - c.source_in_us) as f64) as i64;
                 work.push(Work {
                     key: Key::new(&a.path, rate, block, track.eq),
                     clip_id: c.id.clone(),
-                    order: start.saturating_add(
-                        ((block * CHUNK_US - first).max(0) as f64 / c.speed) as i64,
-                    ),
+                    order: start.max(c.timeline_start_us + heard),
                 });
             }
         }
@@ -309,18 +315,30 @@ pub(super) fn mix(
             let last =
                 (((start + duration - s.start) / s.speed).ceil().max(0.) as usize).min(count);
             let mut current = 0;
+            let steady = c.ramp().is_none();
+            let rate = if c.reverse { -c.speed } else { c.speed };
+            let to_us = US_PER_SEC as f64 / sr;
             for i in first..last {
                 let local = s.start + (i as f64) * s.speed - start;
                 if local < 0. || local >= duration {
                     continue;
                 }
-                let position = in_samples + local * c.speed;
-                while current + 1 < chunks.len()
-                    && chunks[current + 1].first <= position.floor() as i64
-                {
-                    current += 1;
+                let position = in_samples
+                    + if steady {
+                        local * rate
+                    } else {
+                        c.source_offset(local * to_us) / to_us
+                    };
+                // Neighbouring samples almost always share a block.
+                let mut heard = chunks[current].sample(position);
+                if heard.is_none() {
+                    let found = chunks.iter().position(|b| b.sample(position).is_some());
+                    if let Some(i) = found {
+                        current = i;
+                        heard = chunks[i].sample(position);
+                    }
                 }
-                let Some((l, r)) = chunks[current].sample(position) else {
+                let Some((l, r)) = heard else {
                     continue;
                 };
                 let mut f = if keyed {
@@ -431,6 +449,58 @@ mod tests {
         assert_eq!(plan(&p, 7 * US_PER_SEC, 9 * US_PER_SEC, 48000).len(), 2);
         p.tracks[0].muted = true;
         assert!(plan(&p, 0, 20 * US_PER_SEC, 48000).is_empty());
+    }
+    #[test]
+    fn reversed_and_ramped_clips_follow_their_curve() {
+        let mut p = sample();
+        // Each block holds its own position, so output reveals the source time.
+        let block = |first: i64| {
+            let samples = (first..first + 1002)
+                .flat_map(|i| [i as f32 / 10_000.0; 2])
+                .collect();
+            Arc::new(Pcm { first, samples })
+        };
+        let mut b = Buffers::default();
+        for first in [1000, 0] {
+            b.add(p.tracks[0].clips[0].id.clone(), block(first));
+        }
+        let c = &mut p.tracks[0].clips[0];
+        c.audio.gain = 0.5;
+        c.source_in_us = 1_500_000;
+        c.reverse = true;
+        let settings = || Settings {
+            rate: 1000,
+            start: 0.,
+            speed: 1.,
+            gain: 1.,
+            channels: 2,
+        };
+        let mut out = vec![0f32; 2400];
+        mix(&p, &b, &mut out, settings(), None);
+        for at in [0usize, 499, 500, 1100] {
+            let heard = out[at * 2].atanh() * 2.0 * 10_000.0;
+            assert!((heard - (1500 - at) as f32).abs() < 1.0, "{at}: {heard}");
+        }
+        p.tracks[0].clips[0].keyframes.insert(
+            refilm_core::RAMP.into(),
+            serde_json::from_value(serde_json::json!([
+                {"time_us":0,"value":1.0,"easing":"linear"},
+                {"time_us":1_000_000,"value":0.0625,"easing":"linear"}]))
+            .unwrap(),
+        );
+        out.fill(0.);
+        mix(&p, &b, &mut out, settings(), None);
+        let heard = out[1000].atanh() * 2.0 * 10_000.0;
+        let travelled = 500.0 - 0.9375 * 125.0;
+        assert!((heard - (1500.0 - travelled)).abs() < 1.0, "{heard}");
+        // Blocks are fetched in the order they are heard.
+        p.tracks[0].clips[0].keyframes.clear();
+        p.tracks[0].clips[0].source_in_us = 20 * US_PER_SEC;
+        let order: Vec<_> = plan(&p, 0, 14 * US_PER_SEC, 48000)
+            .iter()
+            .map(|w| w.key.block)
+            .collect();
+        assert_eq!(order, [2, 1, 0]);
     }
     #[test]
     fn stereo_pan_and_interpolation_cross_blocks() {

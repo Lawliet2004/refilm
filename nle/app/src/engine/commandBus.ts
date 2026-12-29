@@ -5,12 +5,16 @@ import {
   Clip,
   ClipTransition,
   CropProps,
+  Easing,
+  Keyframe,
+  Mask,
   Project,
   TextStyle,
   Track,
   TrackEq,
 } from "../types";
-import { createDefaultClip, DEFAULT_COLOR, DEFAULT_TRANSFORM } from "./demoProject";
+import { DEFAULT_COLOR, DEFAULT_TRANSFORM, id as newId } from "./demoProject";
+import * as edits from "./edits";
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -65,6 +69,21 @@ function checkAgentLock(
   return null;
 }
 
+const UPDATED: Record<string, "transform" | "color" | "audio" | "crop" | "mask"> = {
+  set_clip_mask: "mask",
+  update_transform: "transform",
+  update_color: "color",
+  update_audio: "audio",
+  update_clip_crop: "crop",
+};
+const withSection = (p: Project, clipId: string, section: string, value: unknown): Project => ({
+  ...p,
+  tracks: p.tracks.map((t) => ({
+    ...t,
+    clips: t.clips.map((c) => (c.id === clipId ? { ...c, [section]: value } : c)),
+  })),
+});
+
 /**
  * Translate rich frontend/UI command objects into exact Rust `refilm_core::Command`
  * serde payloads so EVERY edit executes natively in Rust `ProjectStore`, GPU Compositor,
@@ -77,8 +96,16 @@ export function toRustCommand(
   const type = String(command.type ?? "");
 
   if (type === "batch" && Array.isArray(command.commands)) {
+    // Partial updates are merged with the clip. Later ones in a batch must see
+    // what earlier ones changed, or they would put the old values back.
+    let working = current;
     const mapped = (command.commands as Record<string, unknown>[])
-      .map((c) => toRustCommand(current, c))
+      .map((c) => {
+        const result = toRustCommand(working, c);
+        const section = UPDATED[String(c.type)];
+        if (section && result) working = withSection(working, String(c.clip_id), section, result[section]);
+        return result;
+      })
       .filter((c): c is Record<string, unknown> => c !== null);
     if (!mapped.length || mapped.length !== command.commands.length) return null;
     return {
@@ -354,6 +381,18 @@ export function toRustCommand(
       };
     }
 
+    case "set_clip_mask": {
+      const clipId = String(command.clip_id ?? "");
+      const loc = findClipInProject(current, clipId);
+      if (!loc) return null;
+      const mask = command.mask as Partial<Mask> | null | undefined;
+      return {
+        type: "set_clip_mask",
+        clip_id: clipId,
+        mask: mask ? { ...edits.DEFAULT_MASK, ...loc.clip.mask, ...mask } : null,
+      };
+    }
+
     case "set_clip_transition":
       return {
         type: "set_clip_transition",
@@ -402,11 +441,20 @@ export function toRustCommand(
 
     case "update_effect":
     case "remove_effect":
+    case "paste_clip":
+    case "freeze_frame":
     case "slip_clip":
     case "slide_clip":
     case "roll_edit":
     case "rate_stretch_clip":
     case "duplicate_clip":
+    case "set_clip_reverse":
+    case "set_speed_ramp":
+    case "set_keyframes":
+    case "create_multicam":
+    case "switch_angle":
+    case "install_plugin":
+    case "remove_plugin":
     case "link_clips":
     case "unlink_clip":
     case "lift_range":
@@ -450,8 +498,20 @@ export function applyLocalCommand(
 ): CommandResult {
   const selection = ["select_clips", "set_selection"].includes(String(command.type));
   const next = selection ? { ...current } : cloneProject(current);
-  const res = reduce(next, command, locks, actorKind);
+  let res: CommandResult;
+  try {
+    res = reduce(next, command, locks, actorKind);
+  } catch (e) {
+    if (!(e instanceof edits.EditError)) throw e;
+    return {
+      ok: false,
+      summary: e.message,
+      error: { message: e.message, code: e.code },
+      touchedClipIds: [],
+    };
+  }
   if (res.project && !selection) {
+    edits.repairLinks(next);
     next.revision = current.revision + 1;
     for (const track of next.tracks) track.clips.sort((a, b) => a.timeline_start_us - b.timeline_start_us);
     next.selected_clip_ids = next.selected_clip_ids.filter((id) => findClipInProject(next, id));
@@ -480,6 +540,15 @@ function reduce(
     project: next,
     touchedClipIds: touched,
   });
+  // Agents can hold a clip, a track or a time range for themselves.
+  const guard = (trackId: unknown, clipId?: string, start?: number, end?: number) => {
+    const lock = checkAgentLock(locks, actorKind, String(trackId), clipId, start, end);
+    if (lock) throw new edits.EditError(`Locked by ${lock.owner_name}: "${lock.reason}"`, "LOCKED_TARGET");
+  };
+  const guardClip = (clipId: unknown) => {
+    const { track, clip } = edits.locate(next, clipId);
+    guard(track.id, clip.id, clip.timeline_start_us, clip.timeline_start_us + clip.duration_us);
+  };
   if (type === "batch" && Array.isArray(command.commands)) {
     if (!command.commands.length) return fail("No edits to apply");
     for (const sub of command.commands as Record<string, unknown>[]) {
@@ -576,6 +645,7 @@ function reduce(
       next.transcripts = command.segments as Project["transcripts"];
       return done("Updated transcript");
     case "remove_marker":
+      if (!next.markers.some((m) => m.id === command.marker_id)) return fail("Marker not found", "NOT_FOUND");
       next.markers = next.markers.filter((m) => m.id !== command.marker_id);
       return done("Removed marker");
     case "rename_project": {
@@ -706,468 +776,126 @@ function reduce(
 
     case "add_clip":
     case "insert_clip": {
-      const trackId = String(command.track_id ?? "");
-      const track = next.tracks.find((t) => t.id === trackId);
-      if (!track)
-        return {
-          ok: false,
-          error: { code: "NOT_FOUND", message: "No track available" },
-          summary: "Add clip failed",
-          touchedClipIds: [],
-        };
-      const startUs = Math.max(0, Math.round(Number(command.timeline_start_us ?? 0)));
-      const asset = next.assets.find((a) => a.id === command.asset_id);
-      if (!asset && !["title", "subtitle", "adjustment"].includes(String(command.asset_id)))
-        return fail("Source media not found", "NOT_FOUND");
-      const durUs = Math.max(
-        16_666,
-        Math.round(
-          Number(
-            command.duration_us ?? (asset?.duration_us ?? 3_000_000) - Number(command.source_in_us ?? 0),
-          ),
-        ),
-      );
-      const locked = checkAgentLock(locks, actorKind, track.id, undefined, startUs, startUs + durUs);
-      if (locked) {
-        return {
-          ok: false,
-          error: { code: "LOCKED_TARGET", message: `Locked by ${locked.owner_name}: "${locked.reason}"` },
-          summary: "Blocked by lock",
-          touchedClipIds: [],
-        };
-      }
-      const id = String(
-        command.clip_id ?? `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
-      );
-      const rawAssetId = String(command.asset_id ?? asset?.id ?? "title");
-      const category =
-        (command.category as Clip["category"]) ??
-        (rawAssetId === "adjustment"
-          ? "adjustment"
-          : rawAssetId === "title" || rawAssetId === "subtitle" || track.kind === "subtitle"
-            ? "title"
-            : track.kind === "audio"
-              ? "audio"
-              : "video");
-      const newClip = createDefaultClip({
-        id,
-        asset_id: rawAssetId,
-        name: String(command.name ?? asset?.name ?? (category === "title" ? "Title" : "Clip")),
-        timeline_start_us: startUs,
-        source_in_us: Math.max(0, Math.round(Number(command.source_in_us ?? 0))),
-        duration_us: durUs,
-        category,
-        text_style: command.text_style as TextStyle | undefined,
-        ...(command.audio ? { audio: command.audio as Clip["audio"] } : {}),
-        text: typeof command.text === "string" ? command.text : null,
-      });
-      if (type === "insert_clip") {
-        const end = startUs + durUs;
-        track.clips = track.clips.flatMap((c) => {
-          const cs = c.timeline_start_us,
-            ce = cs + c.duration_us;
-          if (ce <= startUs) return [c];
-          if (command.ripple && cs >= startUs) return [{ ...c, timeline_start_us: cs + durUs }];
-          if (!command.ripple && cs >= end) return [c];
-          const parts: Clip[] = [];
-          if (cs < startUs) parts.push({ ...c, duration_us: startUs - cs });
-          const resume = command.ripple ? startUs : end;
-          if (ce > resume)
-            parts.push({
-              ...structuredClone(c),
-              id: parts.length ? c.id + "-" + id : c.id,
-              timeline_start_us: end,
-              source_in_us: c.source_in_us + Math.round((resume - cs) * c.speed),
-              duration_us: ce - resume,
-            });
-          return parts;
-        });
-      }
-      track.clips.push(newClip);
-      track.clips.sort((a, b) => a.timeline_start_us - b.timeline_start_us);
-      next.selected_clip_ids = [id];
-      next.revision += 1;
-      touched.push(id);
-      return {
-        ok: true,
-        project: next,
-        summary: `Added "${newClip.name}" on ${track.name}`,
-        touchedClipIds: touched,
-      };
+      const start = Math.max(0, Math.round(Number(command.timeline_start_us ?? 0)));
+      guard(command.track_id, undefined, start, start + Number(command.duration_us ?? 0));
+      const { clip, track } = edits.add(next, command);
+      next.selected_clip_ids = [clip.id];
+      touched.push(clip.id);
+      return done(`Added "${clip.name}" on ${track.name}`);
+    }
+
+    case "paste_clip": {
+      guard(command.track_id);
+      const clip = edits.paste(next, command);
+      next.selected_clip_ids = [clip.id];
+      touched.push(clip.id);
+      return done(`Pasted "${clip.name}"`);
     }
 
     case "move_clip": {
-      const clipId = String(command.clip_id ?? "");
-      const loc = findClipLoc(clipId);
-      if (!loc)
-        return {
-          ok: false,
-          error: { code: "NOT_FOUND", message: "Clip not found" },
-          summary: "Move failed",
-          touchedClipIds: [],
-        };
-      const newStart = Math.max(
-        0,
-        Math.round(
-          Number(command.new_timeline_start_us ?? command.new_start_us ?? loc.clip.timeline_start_us),
-        ),
-      );
-      const targetTrackId = String(command.target_track_id ?? loc.track.id);
-      const locked = checkAgentLock(
-        locks,
-        actorKind,
-        targetTrackId,
-        clipId,
-        newStart,
-        newStart + loc.clip.duration_us,
-      );
-      if (locked) {
-        return {
-          ok: false,
-          error: { code: "LOCKED_TARGET", message: `Locked by ${locked.owner_name}: "${locked.reason}"` },
-          summary: "Blocked by lock",
-          touchedClipIds: [],
-        };
-      }
-      if (!next.tracks.some((t) => t.id === targetTrackId))
-        return fail("Target track not found", "NOT_FOUND");
-      const delta = newStart - loc.clip.timeline_start_us;
-      loc.clip.timeline_start_us = newStart;
-      if (targetTrackId !== loc.track.id) {
-        const dst = next.tracks.find((t) => t.id === targetTrackId);
-        if (dst) {
-          loc.track.clips.splice(loc.index, 1);
-          dst.clips.push(loc.clip);
-        }
-      }
-      if (!command.unlink && loc.clip.linked_clip_id) {
-        const linked = findClipLoc(loc.clip.linked_clip_id);
-        if (linked) {
-          linked.clip.timeline_start_us = Math.max(0, linked.clip.timeline_start_us + delta);
-          touched.push(linked.clip.id);
-        }
-      }
-      next.revision += 1;
-      touched.push(clipId);
-      return { ok: true, project: next, summary: `Moved "${loc.clip.name}"`, touchedClipIds: touched };
+      const { track, clip } = edits.locate(next, command.clip_id);
+      const start = Number(command.new_timeline_start_us ?? command.new_start_us ?? clip.timeline_start_us);
+      guard(command.target_track_id ?? track.id, clip.id, start, start + clip.duration_us);
+      touched.push(...edits.move(next, command).map((c) => c.id));
+      return done(`Moved "${clip.name}"`);
     }
 
     case "trim_clip": {
-      const clipId = String(command.clip_id ?? "");
-      const loc = findClipLoc(clipId);
-      if (!loc)
-        return {
-          ok: false,
-          error: { code: "NOT_FOUND", message: "Clip not found" },
-          summary: "Trim failed",
-          touchedClipIds: [],
-        };
-      const locked = checkAgentLock(
-        locks,
-        actorKind,
-        loc.track.id,
-        clipId,
-        loc.clip.timeline_start_us,
-        loc.clip.timeline_start_us + loc.clip.duration_us,
-      );
-      if (locked) {
-        return {
-          ok: false,
-          error: { code: "LOCKED_TARGET", message: `Locked by ${locked.owner_name}: "${locked.reason}"` },
-          summary: "Blocked by lock",
-          touchedClipIds: [],
-        };
-      }
-      const prevEnd = loc.clip.timeline_start_us + loc.clip.duration_us;
-      const newStart =
-        command.new_start_us !== undefined
-          ? Math.max(0, Math.round(Number(command.new_start_us)))
-          : Math.max(0, loc.clip.timeline_start_us + Number(command.delta_in_us ?? 0));
-      const newDur =
-        command.new_duration_us !== undefined
-          ? Math.max(16_666, Math.round(Number(command.new_duration_us)))
-          : Math.max(16_666, prevEnd - newStart);
-      const startDelta = newStart - loc.clip.timeline_start_us;
-      loc.clip.timeline_start_us = newStart;
-      loc.clip.source_in_us = Math.max(0, loc.clip.source_in_us + Math.round(startDelta * loc.clip.speed));
-      loc.clip.duration_us = newDur;
-      const endDelta = newStart + newDur - prevEnd;
-      if (command.ripple && endDelta !== 0) {
-        for (const c of loc.track.clips) {
-          if (c.id !== clipId && c.timeline_start_us >= prevEnd - 5000) {
-            c.timeline_start_us = Math.max(0, c.timeline_start_us + endDelta);
-          }
-        }
-      }
-      next.revision += 1;
-      touched.push(clipId);
-      return { ok: true, project: next, summary: `Trimmed "${loc.clip.name}"`, touchedClipIds: touched };
+      guardClip(command.clip_id);
+      const clip = edits.trim(next, command);
+      touched.push(clip.id);
+      return done(`Trimmed "${clip.name}"`);
     }
 
     case "slip_clip": {
-      const loc = findClipLoc(String(command.clip_id ?? ""));
-      if (!loc)
-        return {
-          ok: false,
-          error: { code: "NOT_FOUND", message: "Clip not found" },
-          summary: "Slip failed",
-          touchedClipIds: [],
-        };
-      const delta = Math.round(Number(command.delta_source_in_us ?? 0));
-      loc.clip.source_in_us = Math.max(0, loc.clip.source_in_us + delta);
-      next.revision += 1;
-      return {
-        ok: true,
-        project: next,
-        summary: `Slipped "${loc.clip.name}"`,
-        touchedClipIds: [loc.clip.id],
-      };
+      guardClip(command.clip_id);
+      const clip = edits.slip(next, command.clip_id, Number(command.delta_source_in_us ?? 0));
+      touched.push(clip.id);
+      return done(`Slipped "${clip.name}"`);
     }
 
     case "slide_clip": {
-      const loc = findClipLoc(String(command.clip_id ?? ""));
-      if (!loc)
-        return {
-          ok: false,
-          error: { code: "NOT_FOUND", message: "Clip not found" },
-          summary: "Slide failed",
-          touchedClipIds: [],
-        };
-      const delta = Math.round(Number(command.delta_us ?? 0));
-      const oldStart = loc.clip.timeline_start_us;
-      const oldEnd = oldStart + loc.clip.duration_us;
-      loc.clip.timeline_start_us = Math.max(0, oldStart + delta);
-      const prev = loc.track.clips[loc.index - 1];
-      if (prev && Math.abs(prev.timeline_start_us + prev.duration_us - oldStart) <= 60_000) {
-        prev.duration_us = Math.max(100_000, prev.duration_us + delta);
-      }
-      const after = loc.track.clips[loc.index + 1];
-      if (after && Math.abs(after.timeline_start_us - oldEnd) <= 60_000) {
-        after.timeline_start_us = Math.max(0, after.timeline_start_us + delta);
-        after.source_in_us = Math.max(0, after.source_in_us + delta);
-        after.duration_us = Math.max(100_000, after.duration_us - delta);
-      }
-      next.revision += 1;
-      return { ok: true, project: next, summary: `Slid "${loc.clip.name}"`, touchedClipIds: [loc.clip.id] };
+      guardClip(command.clip_id);
+      const clip = edits.slide(next, command.clip_id, Number(command.delta_us ?? 0));
+      touched.push(clip.id);
+      return done(`Slid "${clip.name}"`);
     }
 
     case "roll_edit": {
-      const left = findClipLoc(String(command.left_clip_id ?? ""));
-      const right = findClipLoc(String(command.right_clip_id ?? ""));
-      if (!left || !right || left.track.id !== right.track.id) {
-        return {
-          ok: false,
-          error: { code: "NOT_FOUND", message: "Adjacent clips not found" },
-          summary: "Roll failed",
-          touchedClipIds: [],
-        };
-      }
-      const delta = Math.round(Number(command.delta_us ?? 0));
-      const clamped = Math.max(
-        -(left.clip.duration_us - 100_000),
-        Math.min(right.clip.duration_us - 100_000, delta),
+      guardClip(command.left_clip_id);
+      guardClip(command.right_clip_id);
+      const pair = edits.roll(
+        next,
+        command.left_clip_id,
+        command.right_clip_id,
+        Number(command.delta_us ?? 0),
       );
-      left.clip.duration_us += clamped;
-      right.clip.timeline_start_us += clamped;
-      right.clip.source_in_us = Math.max(0, right.clip.source_in_us + clamped);
-      right.clip.duration_us -= clamped;
-      next.revision += 1;
-      return {
-        ok: true,
-        project: next,
-        summary: `Roll edit (${(clamped / 1e6).toFixed(2)}s)`,
-        touchedClipIds: [left.clip.id, right.clip.id],
-      };
+      touched.push(...pair.map((c) => c.id));
+      return done("Moved the cut");
     }
 
     case "duplicate_clip": {
-      const loc = findClipLoc(String(command.clip_id ?? ""));
-      if (!loc)
-        return {
-          ok: false,
-          error: { code: "NOT_FOUND", message: "Clip not found" },
-          summary: "Duplicate failed",
-          touchedClipIds: [],
-        };
-      const dup: Clip = {
-        ...JSON.parse(JSON.stringify(loc.clip)),
-        id: `c-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
-        timeline_start_us: Math.max(
-          0,
-          Math.round(
-            Number(command.new_timeline_start_us ?? loc.clip.timeline_start_us + loc.clip.duration_us),
-          ),
-        ),
-      };
-      (next.tracks.find((t) => t.id === command.target_track_id) ?? loc.track).clips.push(dup);
-      loc.track.clips.sort((a, b) => a.timeline_start_us - b.timeline_start_us);
-      next.selected_clip_ids = [dup.id];
-      next.revision += 1;
-      return { ok: true, project: next, summary: `Duplicated "${loc.clip.name}"`, touchedClipIds: [dup.id] };
+      const copy = edits.duplicate(next, command);
+      next.selected_clip_ids = [copy.id];
+      touched.push(copy.id);
+      return done(`Duplicated "${copy.name}"`);
     }
 
     case "split_clip": {
-      const clipId = String(command.clip_id ?? "");
-      const loc = findClipLoc(clipId);
-      if (!loc)
-        return {
-          ok: false,
-          error: { code: "NOT_FOUND", message: "Clip not found" },
-          summary: "Split failed",
-          touchedClipIds: [],
-        };
-      const splitUs = Math.round(Number(command.at_timeline_us ?? command.split_time_us ?? next.playhead_us));
-      const c = loc.clip;
-      if (
-        splitUs <= c.timeline_start_us + 16_666 ||
-        splitUs >= c.timeline_start_us + c.duration_us - 16_666
-      ) {
-        return {
-          ok: false,
-          error: { code: "INVALID_RANGE", message: "Split time must be inside clip bounds" },
-          summary: "Split out of range",
-          touchedClipIds: [],
-        };
-      }
-      const locked = checkAgentLock(locks, actorKind, loc.track.id, clipId, splitUs, splitUs);
-      if (locked) {
-        return {
-          ok: false,
-          error: { code: "LOCKED_TARGET", message: `Locked by ${locked.owner_name}: "${locked.reason}"` },
-          summary: "Blocked by lock",
-          touchedClipIds: [],
-        };
-      }
-      const leftDur = splitUs - c.timeline_start_us;
-      const rightDur = c.duration_us - leftDur;
-      const rightId = `${c.id}-r-${Date.now().toString(36).slice(-3)}`;
-      const rightClip: Clip = {
-        ...JSON.parse(JSON.stringify(c)),
-        id: rightId,
-        timeline_start_us: splitUs,
-        source_in_us: c.source_in_us + Math.round(leftDur * c.speed),
-        duration_us: rightDur,
-        linked_clip_id: null,
-      };
-      rightClip.transition_in = null;
-      c.transition_out = null;
-      rightClip.audio.fade_in_us = 0;
-      c.audio.fade_out_us = 0;
-      for (const [key, list] of Object.entries(c.keyframes)) {
-        rightClip.keyframes[key] = list
-          .filter((k) => k.time_us >= leftDur)
-          .map((k) => ({ ...k, time_us: k.time_us - leftDur }));
-        c.keyframes[key] = list.filter((k) => k.time_us <= leftDur);
-      }
-      c.duration_us = leftDur;
-      loc.track.clips.splice(loc.index + 1, 0, rightClip);
-      next.selected_clip_ids = [rightId];
-      next.revision += 1;
-      touched.push(c.id, rightId);
-      return { ok: true, project: next, summary: `Split "${c.name}"`, touchedClipIds: touched };
+      const at = Math.round(Number(command.at_timeline_us ?? command.split_time_us ?? next.playhead_us));
+      guard(edits.locate(next, command.clip_id).track.id, String(command.clip_id), at, at);
+      const { left, right } = edits.split(next, command.clip_id, at);
+      next.selected_clip_ids = [right.id];
+      touched.push(left.id, right.id);
+      return done(`Split "${left.name}"`);
+    }
+
+    case "freeze_frame": {
+      guardClip(command.clip_id);
+      const still = edits.freeze(
+        next,
+        command.clip_id,
+        Math.round(Number(command.at_timeline_us ?? next.playhead_us)),
+        Number(command.duration_us ?? 2_000_000),
+      );
+      next.selected_clip_ids = [still.id];
+      touched.push(still.id);
+      return done(`Froze a frame of "${still.name}"`);
+    }
+
+    case "rate_stretch_clip": {
+      guardClip(command.clip_id);
+      const clip = edits.rateStretch(next, command.clip_id, Number(command.new_duration_us));
+      touched.push(clip.id);
+      return done(`Set speed ${clip.speed.toFixed(2)}x on "${clip.name}"`);
+    }
+
+    case "link_clips":
+      edits.link(next, command.clip_a_id, command.clip_b_id);
+      touched.push(String(command.clip_a_id), String(command.clip_b_id));
+      return done("Linked clips");
+
+    case "unlink_clip": {
+      const { clip } = edits.locate(next, command.clip_id);
+      clip.linked_clip_id = null;
+      // The partner's side is cleared with the other one-sided links.
+      touched.push(clip.id);
+      return done(`Unlinked "${clip.name}"`);
     }
 
     case "remove_clip":
     case "delete_clip": {
-      const clipId = String(command.clip_id ?? "");
-      const loc = findClipLoc(clipId);
-      if (!loc)
-        return {
-          ok: false,
-          error: { code: "NOT_FOUND", message: "Clip not found" },
-          summary: "Delete failed",
-          touchedClipIds: [],
-        };
-      const locked = checkAgentLock(
-        locks,
-        actorKind,
-        loc.track.id,
-        clipId,
-        loc.clip.timeline_start_us,
-        loc.clip.timeline_start_us + loc.clip.duration_us,
-      );
-      if (locked) {
-        return {
-          ok: false,
-          error: { code: "LOCKED_TARGET", message: `Locked by ${locked.owner_name}: "${locked.reason}"` },
-          summary: "Blocked by lock",
-          touchedClipIds: [],
-        };
-      }
-      const removed = loc.clip;
-      loc.track.clips.splice(loc.index, 1);
-      if (command.ripple) {
-        for (const c of loc.track.clips) {
-          if (c.timeline_start_us >= removed.timeline_start_us + removed.duration_us) {
-            c.timeline_start_us = Math.max(0, c.timeline_start_us - removed.duration_us);
-          }
-        }
-      }
-      next.selected_clip_ids = next.selected_clip_ids.filter((id) => id !== clipId);
-      next.revision += 1;
-      return {
-        ok: true,
-        project: next,
-        summary: `${command.ripple ? "Ripple deleted" : "Deleted"} "${removed.name}"`,
-        touchedClipIds: [clipId],
-      };
+      guardClip(command.clip_id);
+      const gone = edits.removeClip(next, command.clip_id, !!command.ripple);
+      next.selected_clip_ids = next.selected_clip_ids.filter((id) => id !== gone.id);
+      touched.push(gone.id);
+      return done(`${command.ripple ? "Ripple deleted" : "Deleted"} "${gone.name}"`);
     }
 
     case "lift_range":
-    case "extract_range": {
-      const ripple = type === "extract_range";
-      const s = Math.max(0, Math.round(Number(command.start_us ?? 0)));
-      const e = Math.max(s, Math.round(Number(command.end_us ?? s)));
-      const span = e - s;
-      if (span <= 0) {
-        return {
-          ok: false,
-          error: { code: "INVALID_RANGE", message: "Invalid In/Out range" },
-          summary: "Invalid range",
-          touchedClipIds: [],
-        };
-      }
-      for (const track of next.tracks) {
-        if (track.locked) continue;
-        const rebuilt: Clip[] = [];
-        for (const c of track.clips) {
-          const cs = c.timeline_start_us;
-          const ce = cs + c.duration_us;
-          if (ce <= s) {
-            rebuilt.push(c);
-          } else if (cs >= e) {
-            if (ripple) c.timeline_start_us = Math.max(0, cs - span);
-            rebuilt.push(c);
-          } else if (cs < s && ce > e) {
-            const right: Clip = {
-              ...JSON.parse(JSON.stringify(c)),
-              id: `${c.id}-ex-${Date.now().toString(36).slice(-3)}`,
-              timeline_start_us: ripple ? s : e,
-              source_in_us: c.source_in_us + Math.round((e - cs) * c.speed),
-              duration_us: ce - e,
-            };
-            c.duration_us = s - cs;
-            rebuilt.push(c, right);
-          } else if (cs < s) {
-            c.duration_us = Math.max(50_000, s - cs);
-            rebuilt.push(c);
-          } else if (ce > e) {
-            c.timeline_start_us = ripple ? s : e;
-            c.source_in_us += Math.round((e - cs) * c.speed);
-            c.duration_us = Math.max(50_000, ce - e);
-            rebuilt.push(c);
-          }
-        }
-        track.clips = rebuilt;
-      }
-      next.revision += 1;
-      return {
-        ok: true,
-        project: next,
-        summary: ripple ? "Extracted range" : "Lifted range",
-        touchedClipIds: [],
-      };
-    }
+    case "extract_range":
+      edits.cutRange(next, command);
+      return done(type === "extract_range" ? "Extracted range" : "Lifted range");
 
     case "update_transform": {
       const loc = findClipLoc(String(command.clip_id ?? ""));
@@ -1209,29 +937,14 @@ function reduce(
     }
 
     case "set_clip_transition": {
-      const loc = findClipLoc(String(command.clip_id ?? ""));
-      if (!loc)
-        return {
-          ok: false,
-          error: { code: "NOT_FOUND", message: "Clip not found" },
-          summary: "Transition failed",
-          touchedClipIds: [],
-        };
-      const tr = (command.transition ?? null) as ClipTransition | null;
-      if (command.edge === "out") {
-        loc.clip.transition_out = tr;
-        loc.clip.transition_out_us = tr?.duration_us ?? 0;
-      } else {
-        loc.clip.transition_in = tr;
-        loc.clip.transition_in_us = tr?.duration_us ?? 0;
-      }
-      next.revision += 1;
-      return {
-        ok: true,
-        project: next,
-        summary: `Updated transition on "${loc.clip.name}"`,
-        touchedClipIds: [loc.clip.id],
-      };
+      const { clip } = edits.locate(next, command.clip_id);
+      edits.setTransition(
+        clip,
+        command.edge === "out",
+        (command.transition ?? null) as ClipTransition | null,
+      );
+      touched.push(clip.id);
+      return done(`Updated transition on "${clip.name}"`);
     }
 
     case "set_clip_blend_mode": {
@@ -1287,26 +1000,74 @@ function reduce(
     }
 
     case "set_clip_speed": {
-      const loc = findClipLoc(String(command.clip_id ?? ""));
-      if (!loc)
-        return {
-          ok: false,
-          error: { code: "NOT_FOUND", message: "Clip not found" },
-          summary: "Speed failed",
-          touchedClipIds: [],
-        };
-      const newSpeed = Math.max(0.1, Math.min(8, Number(command.speed ?? 1)));
-      const ratio = loc.clip.speed / newSpeed;
-      loc.clip.speed = newSpeed;
-      loc.clip.duration_us = Math.max(100_000, Math.round(loc.clip.duration_us * ratio));
-      next.revision += 1;
-      return {
-        ok: true,
-        project: next,
-        summary: `Set speed ${loc.clip.speed.toFixed(2)}x on "${loc.clip.name}"`,
-        touchedClipIds: [loc.clip.id],
-      };
+      guardClip(command.clip_id);
+      const clip = edits.setSpeed(next, command.clip_id, Number(command.speed ?? 1));
+      touched.push(clip.id);
+      return done(`Set speed ${clip.speed.toFixed(2)}x on "${clip.name}"`);
     }
+
+    case "set_clip_reverse": {
+      guardClip(command.clip_id);
+      const clip = edits.setReverse(next, command.clip_id, !!command.reverse);
+      touched.push(clip.id);
+      return done(`${clip.reverse ? "Reversed" : "Played forwards"} "${clip.name}"`);
+    }
+
+    case "set_speed_ramp": {
+      guardClip(command.clip_id);
+      const clip = edits.setRamp(next, command.clip_id, (command.points ?? []) as edits.RampPoint[]);
+      touched.push(clip.id);
+      return done(`Changed the speed of "${clip.name}"`);
+    }
+
+    case "set_keyframes": {
+      guardClip(command.clip_id);
+      const clip = edits.setKeys(
+        next,
+        command.clip_id,
+        String(command.property),
+        (command.keyframes ?? []) as Keyframe[],
+      );
+      touched.push(clip.id);
+      return done(`Animated "${clip.name}"`);
+    }
+
+    case "set_clip_mask": {
+      guardClip(command.clip_id);
+      const mask = command.mask as Partial<Mask> | null | undefined;
+      const current = edits.locate(next, command.clip_id).clip.mask;
+      const clip = edits.setMask(next, command.clip_id, mask ? { ...current, ...mask } : null);
+      touched.push(clip.id);
+      return done(`${mask ? "Masked" : "Removed the mask from"} "${clip.name}"`);
+    }
+
+    case "create_multicam": {
+      guard(command.track_id);
+      const clip = edits.createMulticam(next, command);
+      next.selected_clip_ids = [clip.id];
+      touched.push(clip.id);
+      return done(`Created "${clip.name}"`);
+    }
+
+    case "switch_angle": {
+      guardClip(command.clip_id);
+      const clip = edits.switchAngle(
+        next,
+        command.clip_id,
+        command.asset_id,
+        command.at_timeline_us as number | null | undefined,
+      );
+      next.selected_clip_ids = [clip.id];
+      touched.push(clip.id);
+      return done("Switched camera");
+    }
+
+    case "install_plugin":
+      return done(`Added "${edits.installPlugin(next, command.plugin).name}"`);
+
+    case "remove_plugin":
+      edits.removePlugin(next, command.plugin_id);
+      return done("Removed plugin");
 
     case "set_clip_enabled": {
       const loc = findClipLoc(String(command.clip_id ?? ""));
@@ -1364,7 +1125,7 @@ function reduce(
         };
       const kind = String(command.kind ?? "Effect");
       loc.clip.effects.push({
-        id: `fx-${Date.now().toString(36)}`,
+        id: newId("fx"),
         kind,
         enabled: true,
         params: (command.params as Record<string, unknown>) ?? {},
@@ -1388,10 +1149,9 @@ function reduce(
           touchedClipIds: [],
         };
       const fx = loc.clip.effects.find((e) => e.id === command.effect_id);
-      if (fx) {
-        if (typeof command.enabled === "boolean") fx.enabled = command.enabled;
-        if (command.params) fx.params = { ...fx.params, ...(command.params as Record<string, unknown>) };
-      }
+      if (!fx) return fail("Effect not found", "NOT_FOUND");
+      if (typeof command.enabled === "boolean") fx.enabled = command.enabled;
+      if (command.params) fx.params = { ...fx.params, ...(command.params as Record<string, unknown>) };
       next.revision += 1;
       return {
         ok: true,
@@ -1410,6 +1170,8 @@ function reduce(
           summary: "Effect remove failed",
           touchedClipIds: [],
         };
+      if (!loc.clip.effects.some((e) => e.id === command.effect_id))
+        return fail("Effect not found", "NOT_FOUND");
       loc.clip.effects = loc.clip.effects.filter((e) => e.id !== command.effect_id);
       next.revision += 1;
       return {
@@ -1430,12 +1192,14 @@ function reduce(
           touchedClipIds: [],
         };
       const prop = String(command.property ?? "transform.opacity");
+      edits.checkAnimatable(prop);
       const time_us = Math.max(0, Math.round(Number(command.local_time_us ?? command.time_us ?? 0)));
       const value = Number(command.value ?? 1);
+      const easing = (command.easing ?? "ease_in_out") as Easing;
       const list = loc.clip.keyframes[prop] ? [...loc.clip.keyframes[prop]] : [];
       const idx = list.findIndex((k) => Math.abs(k.time_us - time_us) < 20_000);
-      if (idx >= 0) list[idx] = { time_us, value, easing: "ease_in_out" };
-      else list.push({ time_us, value, easing: "ease_in_out" });
+      if (idx >= 0) list[idx] = { time_us, value, easing };
+      else list.push({ time_us, value, easing });
       list.sort((a, b) => a.time_us - b.time_us);
       loc.clip.keyframes[prop] = list;
       next.revision += 1;
@@ -1457,6 +1221,7 @@ function reduce(
           touchedClipIds: [],
         };
       const prop = String(command.property ?? "");
+      edits.checkAnimatable(prop);
       const time_us = Math.round(Number(command.local_time_us ?? command.time_us ?? 0));
       if (loc.clip.keyframes[prop]) {
         loc.clip.keyframes[prop] = loc.clip.keyframes[prop].filter(

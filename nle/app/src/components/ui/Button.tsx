@@ -57,6 +57,8 @@ Button.displayName = "Button";
 export interface IconButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   label: string;
   shortcut?: string;
+  /** One plain sentence shown under the name. */
+  about?: string;
   active?: boolean;
   variant?: "ghost" | "surface" | "accent" | "agent" | "danger";
   size?: "xs" | "sm" | "md";
@@ -69,6 +71,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
     {
       label,
       shortcut,
+      about,
       active = false,
       variant = "ghost",
       size = "sm",
@@ -97,7 +100,12 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
 
     const tip = disabled && disabledReason ? disabledReason : label;
     return (
-      <Tooltip label={tip} shortcut={disabled ? undefined : shortcut} side={side}>
+      <Tooltip
+        label={tip}
+        about={disabled ? undefined : about}
+        shortcut={disabled ? undefined : shortcut}
+        side={side}
+      >
         {disabled ? <span className="rf-disabled-wrap">{btn}</span> : btn}
       </Tooltip>
     );

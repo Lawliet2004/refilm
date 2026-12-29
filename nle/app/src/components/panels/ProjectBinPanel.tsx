@@ -1,13 +1,3 @@
-import {
-  AudioWave,
-  CaptionBox,
-  Effects,
-  Grade,
-  Letter,
-  MediaBin as BinIcon,
-  Transition,
-  VideoTrack,
-} from "../ui/StudioIcons";
 import * as Context from "@radix-ui/react-context-menu";
 import {
   Ellipsis,
@@ -27,61 +17,34 @@ import {
   Trash2,
   Upload,
   X,
-  type LucideIcon,
 } from "lucide-react";
 import { useMemo, useState, type DragEvent } from "react";
+import { addAdjustment } from "../../engine/actions";
 import { isTauriRuntime } from "../../engine/commandBus";
-import { DEFAULT_COLOR, formatSeconds, SECOND, titleStyle } from "../../engine/demoProject";
-import {
-  findSelectedClip,
-  patch,
-  studio,
-  useStudioStore as useStudio,
-  type LibraryTab,
-} from "../../store/useStudioStore";
-import type { ColorGrade, MediaAsset, TransitionKind } from "../../types";
+import { formatSeconds, titleStyle } from "../../engine/demoProject";
+import { patch, studio, useStudioStore as useStudio, type LibraryTab } from "../../store/useStudioStore";
+import type { MediaAsset, TextStyle } from "../../types";
 import { IconButton } from "../ui/Button";
-import { Menu, type MenuItem } from "../ui/Controls";
+import { ContextItems, Menu, type MenuItem } from "../ui/Controls";
 import { Thumb, Wave } from "../ui/Media";
-import { AudioMixerPanel } from "./AudioMixerPanel";
+import { CaptionBox, Grade, VideoTrack } from "../ui/StudioIcons";
 import { addText, CaptionsPanel } from "./CaptionsPanel";
-import { LumetriScopesPanel } from "./LumetriScopesPanel";
+import { EffectsPanel } from "./EffectsPanel";
 
-const tabs: [LibraryTab, LucideIcon][] = [
-  ["Media", BinIcon],
-  ["Audio", AudioWave],
-  ["Text", Letter],
-  ["Captions", CaptionBox],
-  ["Transitions", Transition],
-  ["Effects", Effects],
-  ["Filters", Grade],
-];
 const desktop = isTauriRuntime();
 const mediaNames = { video: "Video", audio: "Audio", image: "Images" };
 const kindIcons = { video: VideoTrack, audio: FileMusic, image: Image };
 export const mediaDragType = "application/x-refilm-asset";
 
-function Rail({ tab }: { tab: LibraryTab }) {
-  return (
-    <nav aria-label="Editing tools" className="library-rail">
-      {tabs.map(([name, Icon]) => (
-        <button
-          key={name}
-          aria-pressed={tab === name}
-          className={"library-tab" + (tab === name ? " selected" : "")}
-          onClick={() => studio().setTab(name)}
-        >
-          <Icon size={21} />
-          {name}
-        </button>
-      ))}
-    </nav>
-  );
-}
 function contextItems(asset: MediaAsset): MenuItem[] {
   const s = studio();
   return [
-    { label: "Preview source", icon: Play, disabled: asset.offline, run: () => s.openInSource(asset.id) },
+    {
+      label: "Open in Source monitor",
+      icon: Play,
+      disabled: asset.offline,
+      run: () => s.openInSource(asset.id),
+    },
     { label: "Append to timeline", icon: Plus, disabled: asset.offline, run: () => s.insert(asset) },
     {
       label: "Insert at playhead",
@@ -107,7 +70,7 @@ function contextItems(asset: MediaAsset): MenuItem[] {
 }
 function AssetCard({ asset: a, list }: { asset: MediaAsset; list: boolean }) {
   const [skim, setSkim] = useState<number | null>(null);
-  const active = useStudio((s) => s.sourceAssetId === a.id);
+  const active = useStudio((s) => (s.sourceAssetId ?? s.heldSource?.assetId) === a.id);
   const Icon = kindIcons[a.kind];
   function drag(e: DragEvent) {
     e.dataTransfer.setData(mediaDragType, a.id);
@@ -125,9 +88,7 @@ function AssetCard({ asset: a, list }: { asset: MediaAsset; list: boolean }) {
           <button
             className="asset-open"
             aria-label={"Preview " + a.name}
-            onClick={() =>
-              a.offline ? studio().relinkAsset(a.id) : studio().openInSource(active ? null : a.id)
-            }
+            onClick={() => (a.offline ? studio().relinkAsset(a.id) : studio().openInSource(a.id))}
           >
             <span
               className="poster"
@@ -185,21 +146,7 @@ function AssetCard({ asset: a, list }: { asset: MediaAsset; list: boolean }) {
       </Context.Trigger>
       <Context.Portal>
         <Context.Content className="rf-menu" collisionPadding={8}>
-          {contextItems(a).map((it, i) =>
-            it ? (
-              <Context.Item
-                className={"rf-menu-item" + (it.danger ? " is-danger" : "")}
-                disabled={it.disabled}
-                key={it.label}
-                onSelect={it.run}
-              >
-                {it.icon && <it.icon size={15} />}
-                {it.label}
-              </Context.Item>
-            ) : (
-              <Context.Separator className="rf-menu-sep" key={i} />
-            ),
-          )}
+          <ContextItems items={contextItems(a)} />
         </Context.Content>
       </Context.Portal>
     </Context.Root>
@@ -227,16 +174,9 @@ function MediaBin() {
   ];
   return (
     <>
-      <div className="library-head">
-        <h2>Project media</h2>
-        <button className="import-btn" onClick={() => studio().importMedia()} disabled={importing}>
-          <Plus size={16} strokeWidth={2} />
-          {importing ? "Importing…" : "Import"}
-        </button>
-      </div>
       <div className="search-row">
         <label className="search-box">
-          <Search size={15} />
+          <Search size={13} />
           <input
             placeholder="Search media"
             aria-label="Search media"
@@ -249,23 +189,9 @@ function MediaBin() {
             </button>
           )}
         </label>
-        <Menu
-          label="Filter and sort media"
-          className={"icon" + (kind !== "all" || sortName ? " selected" : "")}
-          align="end"
-          items={[
-            ...filters.map(([id, name]) => ({ label: name, active: kind === id, run: () => filter(id) })),
-            null,
-            { label: "Sort by name", active: sortName, run: () => setSortName((s) => !s) },
-            null,
-            { label: "Import folder", icon: FolderPlus, run: () => studio().importFolder() },
-          ]}
-        >
-          <SlidersHorizontal size={16} />
-        </Menu>
-        <IconButton label={list ? "Grid view" : "List view"} active={list} onClick={() => setList(!list)}>
-          {list ? <List size={18} /> : <LayoutGrid size={16} />}
-        </IconButton>
+        <button className="import-btn" onClick={() => studio().importMedia()} disabled={importing}>
+          {importing ? "Importing…" : "Import"}
+        </button>
       </div>
       <div className={"assets scroll " + (list ? "list" : "grid")}>
         {filtered.map((a) => (
@@ -300,6 +226,32 @@ function MediaBin() {
           </div>
         )}
       </div>
+      <div className="panel-foot">
+        <IconButton label="List view" active={list} side="top" onClick={() => setList(true)}>
+          <List size={14} />
+        </IconButton>
+        <IconButton label="Grid view" active={!list} side="top" onClick={() => setList(false)}>
+          <LayoutGrid size={13} />
+        </IconButton>
+        <Menu
+          label="Filter and sort media"
+          className={"icon" + (kind !== "all" || sortName ? " selected" : "")}
+          items={[
+            ...filters.map(([id, name]) => ({ label: name, active: kind === id, run: () => filter(id) })),
+            null,
+            { label: "Sort by name", active: sortName, run: () => setSortName((s) => !s) },
+            null,
+            { label: "Import folder", icon: FolderPlus, run: () => studio().importFolder() },
+          ]}
+        >
+          <SlidersHorizontal size={13} />
+        </Menu>
+        <div className="spacer" />
+        <small>
+          {filtered.length === assets.length ? assets.length : filtered.length + " of " + assets.length}{" "}
+          {assets.length === 1 ? "item" : "items"}
+        </small>
+      </div>
     </>
   );
 }
@@ -307,19 +259,17 @@ function AudioLibrary() {
   const assets = useStudio((s) => s.project!.assets);
   return (
     <>
-      <div className="library-head">
-        <h2>Audio</h2>
-        <button className="import-btn" onClick={() => studio().importMedia()}>
-          <Plus size={15} />
-          Import
-        </button>
-      </div>
       <div className="catalog scroll">
-        <button className="secondary" onClick={() => studio().setTab("Mixer")}>
-          <SlidersVertical size={16} />
-          Audio mixer
-        </button>
-        <h3>Project audio</h3>
+        <div className="button-row">
+          <button className="secondary" onClick={() => studio().showPanel("mixer")}>
+            <SlidersVertical size={14} />
+            Audio mixer
+          </button>
+          <button className="secondary" onClick={() => studio().importMedia()}>
+            <Plus size={14} />
+            Import audio
+          </button>
+        </div>
         {assets
           .filter((a) => a.has_audio)
           .map((a) => (
@@ -352,239 +302,75 @@ function AudioLibrary() {
     </>
   );
 }
-const transitions: [TransitionKind, string][] = [
-  ["cross_dissolve", "Dissolve"],
-  ["dip_to_black", "Dip to black"],
-  ["dip_to_white", "Dip to white"],
-  ["wipe_left", "Wipe left"],
-  ["wipe_right", "Wipe right"],
-  ["wipe_up", "Wipe up"],
-  ["wipe_down", "Wipe down"],
-  ["push_left", "Push left"],
-  ["zoom", "Zoom"],
+const titles: [string, string, Partial<TextStyle>][] = [
+  ["Title", "Large and centred.", { font_size: 94 }],
+  ["Subtitle", "Smaller, below the middle.", { font_size: 58, position_y: 0.63 }],
+  [
+    "Lower third",
+    "A name on a dark plate.",
+    { font_size: 48, position_y: 0.8, bg_opacity: 0.7, align: "left" },
+  ],
+  ["Chapter", "Fades in and out.", { font_size: 72, position_y: 0.45, animation: "fade" }],
+  ["End credit", "Rises into place.", { font_size: 52, animation: "rise" }],
+  ["Pop title", "Springs in with an outline.", { font_size: 110, animation: "pop", stroke_width: 6 }],
+  ["Typewriter", "Appears letter by letter.", { font_size: 56, animation: "typewriter", font: "mono" }],
+  ["Quote", "A serif line with a soft fade.", { font_size: 64, animation: "fade", font: "serif" }],
 ];
-export const looks: Record<string, Partial<ColorGrade>> = {
-  Original: {},
-  Cinema: { temperature: 0.16, contrast: 1.28, saturation: 0.84, vignette: 0.3 },
-  Alpine: { temperature: -0.28, saturation: 1.14, contrast: 1.15 },
-  Dusk: { tint: 0.31, temperature: 0.23, contrast: 1.1, saturation: 1.32 },
-  Mono: { saturation: 0, contrast: 1.24 },
-  Sunrise: { temperature: 0.57, exposure: 0.16, saturation: 1.12 },
-  Muted: { contrast: 0.8, saturation: 0.6 },
-  Noir: { contrast: 1.52, saturation: 0, vignette: 0.68 },
-};
-function Catalog({ tab }: { tab: LibraryTab }) {
-  const p = useStudio((s) => s.project!);
-  const clip = findSelectedClip(p);
-  const selected = p.assets.find((a) => a.id === clip?.asset_id && a.kind !== "audio");
-  const a = selected ?? p.assets.find((a) => a.kind !== "audio");
-  const [edge, setEdge] = useState("in");
-  const [time, seconds] = useState(0.5);
-  const apply = (data: Record<string, unknown>, title: string) => {
-    if (!clip || !selected) {
-      studio().error("Select a video or photo", "Click a visual clip in the timeline first.");
-      return;
-    }
-    void studio().dispatch({ ...data, clip_id: clip.id }, { label: title });
-  };
+function Titles() {
   return (
-    <>
-      <div className="library-head">
-        <h2>{tab}</h2>
-      </div>
-      <div className="catalog scroll">
-        {tab === "Text" ? (
-          <>
-            <button className="secondary" onClick={() => addText("Your title")}>
-              <Plus size={16} />
-              Add text
-            </button>
-            <h3>Text styles</h3>
-            {["Title", "Subtitle", "Lower third", "Chapter", "End credit"].map((label, i) => (
-              <button
-                key={label}
-                className={"type-preset type-" + i}
-                onClick={() =>
-                  addText(label, false, {
-                    ...titleStyle(),
-                    font_size: [94, 58, 48, 72, 52][i],
-                    position_y: [0.5, 0.63, 0.8, 0.45, 0.5][i],
-                    bg_opacity: i === 2 ? 0.7 : 0,
-                    align: i === 2 ? "left" : "center",
-                  })
-                }
-              >
-                {label}
-              </button>
-            ))}
-          </>
-        ) : (
-          <>
-            <p>{selected ? "Apply to " + clip?.name : "Select a video or image on the timeline."}</p>
-            {tab === "Transitions" && (
-              <>
-                <div className="segments">
-                  {["in", "out"].map((e) => (
-                    <button key={e} className={e === edge ? "selected" : ""} onClick={() => setEdge(e)}>
-                      Fade {e}
-                    </button>
-                  ))}
-                </div>
-                <label className="line">
-                  Duration
-                  <select value={time} onChange={(e) => seconds(+e.target.value)}>
-                    {[0.25, 0.5, 1, 1.5, 2].map((t) => (
-                      <option value={t} key={t}>
-                        {t} s
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="tiles">
-                  {transitions.map(([kind, label]) => (
-                    <button
-                      key={kind}
-                      className={
-                        clip?.[edge === "in" ? "transition_in" : "transition_out"]?.kind === kind
-                          ? "selected"
-                          : ""
-                      }
-                      onClick={() =>
-                        apply(
-                          {
-                            type: "set_clip_transition",
-                            edge,
-                            transition: {
-                              kind,
-                              duration_us: Math.min((clip?.duration_us ?? SECOND) / 2, time * SECOND),
-                            },
-                          },
-                          label,
-                        )
-                      }
-                    >
-                      <span className={"effect-thumb " + kind}>
-                        {a && <Thumb asset={a} />}
-                        <i />
-                      </span>
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  className="secondary"
-                  onClick={() =>
-                    apply({ type: "set_clip_transition", edge, transition: null }, "Removed transition")
-                  }
-                >
-                  Remove transition
-                </button>
-              </>
-            )}
-            {tab === "Filters" && (
-              <div className="tiles">
-                {Object.entries(looks).map(([name, color]) => (
-                  <button
-                    key={name}
-                    onClick={() =>
-                      apply({ type: "update_color", color: { ...DEFAULT_COLOR, ...color } }, name + " filter")
-                    }
-                  >
-                    <span
-                      className="effect-thumb"
-                      style={{
-                        filter: `saturate(${color.saturation ?? 1}) contrast(${color.contrast ?? 1}) sepia(${Math.max(0, color.temperature ?? 0)}) hue-rotate(${(color.tint ?? 0) * -80}deg)`,
-                      }}
-                    >
-                      {a && <Thumb asset={a} />}
-                    </span>
-                    {name}
-                  </button>
-                ))}
-              </div>
-            )}
-            {tab === "Effects" && (
-              <>
-                {(
-                  [
-                    ["Slow push in", 1, 1.25],
-                    ["Pull back", 1.3, 1],
-                    ["Punch in", 1, 1.6],
-                  ] as const
-                ).map(([name, start, end]) => (
-                  <button
-                    key={name}
-                    className="type-preset"
-                    onClick={() =>
-                      apply(
-                        {
-                          type: "batch",
-                          label: name,
-                          commands: ["transform.scale_x", "transform.scale_y"].flatMap((property) =>
-                            [start, end].map((value, i) => ({
-                              type: "set_keyframe",
-                              property,
-                              value,
-                              clip_id: clip?.id,
-                              local_time_us: i * (name === "Punch in" ? 200000 : (clip?.duration_us ?? 0)),
-                              easing: "ease_in_out",
-                            })),
-                          ),
-                        },
-                        name,
-                      )
-                    }
-                  >
-                    {name}
-                  </button>
-                ))}
-                <button
-                  className="secondary"
-                  onClick={() => apply({ type: "update_color", color: { vignette: 0.78 } }, "Vignette")}
-                >
-                  Vignette
-                </button>
-                <button
-                  className="secondary"
-                  onClick={() => apply({ type: "update_color", color: { vignette: 0 } }, "Clear vignette")}
-                >
-                  Clear vignette
-                </button>
-              </>
-            )}
-          </>
-        )}
-      </div>
-    </>
+    <div className="catalog scroll">
+      <button className="secondary" onClick={() => addText("Your title")}>
+        <Plus size={15} />
+        Add text
+      </button>
+      <button className="secondary" onClick={() => addAdjustment()}>
+        <Grade size={14} />
+        Add adjustment layer
+      </button>
+      {titles.map(([label, about, style], i) => (
+        <button
+          key={label}
+          className={"type-preset type-" + i}
+          title={about + " Click to add it at the playhead."}
+          onClick={() => addText(label, false, { ...titleStyle(), ...style })}
+        >
+          {label}
+          <small>{about}</small>
+        </button>
+      ))}
+    </div>
   );
 }
 
+const groups: [string, LibraryTab[]][] = [
+  ["Project", ["Media"]],
+  ["Effects", ["Effects", "Transitions", "Filters"]],
+  ["Audio", ["Audio"]],
+  ["Text", ["Text"]],
+  ["Captions", ["Captions"]],
+];
 export function ProjectBinPanel() {
   const tab = useStudio((s) => s.tab);
   return (
     <>
-      <Rail tab={tab} />
-      <div className="library-content" key={tab}>
+      <nav aria-label="Project panels" className="panel-tabs">
+        {groups.map(([name, tabs]) => (
+          <button key={name} aria-pressed={tabs.includes(tab)} onClick={() => studio().setTab(tabs[0])}>
+            {name}
+          </button>
+        ))}
+      </nav>
+      <div className="library-content">
         {tab === "Media" ? (
           <MediaBin />
         ) : tab === "Audio" ? (
           <AudioLibrary />
         ) : tab === "Captions" ? (
           <CaptionsPanel />
-        ) : tab === "Mixer" || tab === "Scopes" ? (
-          <>
-            <div className="library-head">
-              <h2>{tab}</h2>
-              <IconButton label="Close" onClick={() => studio().setTab(tab === "Mixer" ? "Audio" : "Media")}>
-                <X size={16} />
-              </IconButton>
-            </div>
-            <div className="scroll technical">
-              {tab === "Mixer" ? <AudioMixerPanel /> : <LumetriScopesPanel />}
-            </div>
-          </>
+        ) : tab === "Text" ? (
+          <Titles />
         ) : (
-          <Catalog tab={tab} />
+          <EffectsPanel folder={tab} />
         )}
       </div>
     </>

@@ -1,26 +1,43 @@
-import { NextCut, NextFrame, PreviousCut, PreviousFrame, SafeArea, ScreenRatio } from "../ui/StudioIcons";
+import {
+  MarkIn,
+  MarkOut,
+  NextCut,
+  NextFrame,
+  PreviousCut,
+  PreviousFrame,
+  SafeArea,
+  ScreenRatio,
+} from "../ui/StudioIcons";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ChevronDown,
   FileWarning,
+  Film,
   Maximize,
   Minimize,
   Monitor,
   MoreHorizontal,
   Pause,
   Play,
-  Plus,
   Repeat,
   Scaling,
   Volume1,
   Volume2,
   VolumeX,
-  X,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
+import { markPoint } from "../../engine/actions";
 import { BrowserPlayer } from "../../engine/browserPlayer";
 import { isTauriRuntime } from "../../engine/commandBus";
-import { clamp, createDefaultClip, duration, emptyProject, endOf, SECOND } from "../../engine/demoProject";
+import { createDefaultClip, duration, emptyProject, endOf, SECOND } from "../../engine/demoProject";
 import { property } from "../../engine/frame";
 import { propertyEdit } from "../../engine/properties";
 import { monitorChanged, monitorClosed } from "../../engine/scopes";
@@ -31,18 +48,21 @@ import {
   toolProject,
   useStudioStore as useStudio,
 } from "../../store/useStudioStore";
-import {
-  parseSmpteTimecode,
-  formatSmpteTimecode as timecode,
-  type MediaAsset,
-  type Project,
-} from "../../types";
+import { formatSmpteTimecode as timecode, type MediaAsset, type Project } from "../../types";
+import { CameraView } from "../CameraView";
+import { MaskOverlay } from "../MaskOverlay";
 import { WebGLMonitorCanvas } from "../WebGLMonitorCanvas";
 import { IconButton } from "../ui/Button";
 import { Menu, Range } from "../ui/Controls";
 import { Wave } from "../ui/Media";
+import { ScrubBar, Timecode } from "../ui/Transport";
 
 const desktop = isTauriRuntime();
+export const qualities: [number, string, string][] = [
+  [1, "Full", "Full resolution"],
+  [2, "1/2", "Half resolution"],
+  [4, "1/4", "Quarter resolution"],
+];
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
 export function aspect(p: Project) {
   const { width: w, height: h } = p.settings,
@@ -75,6 +95,7 @@ function BrowserFrame({ source }: { source?: MediaAsset }) {
       canvas.current,
       (levels) => patch({ levels }),
       () => showCover(false),
+      !source,
     );
     const sourceP = source ? sourceProject(source) : null;
     let prev = "";
@@ -91,7 +112,7 @@ function BrowserFrame({ source }: { source?: MediaAsset }) {
         canvas.current.width = width;
         canvas.current.height = height;
       }
-      const time = source ? state.sourceTimeUs : state.playheadUs;
+      const time = source ? sourceTime(state) : state.playheadUs;
       const rate = source ? (state.sourcePlaying ? 1 : 0) : state.playing ? state.rate : 0;
       const key = [
         p.id,
@@ -140,7 +161,10 @@ function NativeFrame({ source }: { source?: MediaAsset }) {
       fetching = false,
       again = false;
     let latest: ArrayBuffer | undefined;
+    // Both monitors share one engine. The idle one keeps its last picture.
+    const current = () => (studio().sourceAssetId ?? undefined) === source?.id;
     async function update() {
+      if (!current()) return;
       if (fetching) {
         again = true;
         return;
@@ -164,9 +188,11 @@ function NativeFrame({ source }: { source?: MediaAsset }) {
                 ...size,
               })
             : await invoke<ArrayBuffer>("get_latest_viewport_raw");
-        if (!disposed) {
-          latest = data;
-          monitorChanged(data);
+        if (!disposed && current()) {
+          if (!source) {
+            latest = data;
+            monitorChanged(data);
+          }
           setFrame(data);
         }
       } catch (e) {
@@ -185,7 +211,8 @@ function NativeFrame({ source }: { source?: MediaAsset }) {
         s.frameSeq !== old.frameSeq ||
         s.liveClip !== old.liveClip ||
         s.inspectingPreview !== old.inspectingPreview ||
-        s.compare !== old.compare
+        s.compare !== old.compare ||
+        s.sourceAssetId !== old.sourceAssetId
       )
         void update();
     });
@@ -198,26 +225,22 @@ function NativeFrame({ source }: { source?: MediaAsset }) {
   return <WebGLMonitorCanvas zoomMode="fit" frameBuffer={frame} />;
 }
 
-function Transport({
+const sourceTime = (s: ReturnType<typeof studio>) =>
+  s.sourceAssetId ? s.sourceTimeUs : (s.heldSource?.timeUs ?? 0);
+const programTime = (s: ReturnType<typeof studio>) => s.playheadUs;
+
+function PlayButtons({
   source,
-  full,
-  toggleFull,
+  total,
+  children,
 }: {
   source?: MediaAsset;
-  full: boolean;
-  toggleFull: () => void;
+  total: number;
+  children?: ReactNode;
 }) {
-  const p = useStudio(toolProject)!;
   const playing = useStudio((s) => (source ? s.sourcePlaying : s.playing));
-  const us = useStudio((s) => (source ? s.sourceTimeUs : s.playheadUs));
-  const gain = useStudio((s) => s.masterGain);
-  const [edit, draft] = useState<string | null>(null);
-  const last = useRef(1);
-  const projectDuration = useMemo(() => duration(p), [p]);
-  const fps = source?.fps || p.settings.fps,
-    total = source?.duration_us ?? projectDuration;
-  const seek = (n: number) => (source ? studio().sourceControl(n, false) : studio().seek(n));
-  const step = (n: number) => (source ? seek(us + (n * SECOND) / fps) : studio().stepFrames(n));
+  const p = useStudio(toolProject)!;
+  const name = (label: string) => (source ? label + " in source" : label);
   const edges = useMemo(
     () =>
       Array.from(
@@ -229,98 +252,102 @@ function Transport({
           total,
         ]),
       ).sort((a, b) => a - b),
-    [p, total],
+    [p.tracks, total],
   );
+  const now = () => (source ? sourceTime : programTime)(studio());
+  const seek = (n: number) => (source ? studio().sourceControl(n, false) : void studio().seek(n));
+  const step = (n: number) =>
+    source ? seek(now() + (n * SECOND) / (source.fps || p.settings.fps)) : void studio().stepFrames(n);
   function toggle() {
-    if (source) {
-      studio().sourceControl(us >= total ? 0 : us, !playing);
-    } else void studio().togglePlay();
+    if (!source) return void studio().togglePlay();
+    studio().openInSource(source.id);
+    studio().sourceControl(now() >= total ? 0 : now(), !playing);
   }
   return (
-    <div className="transport">
-      <div className="counter">
-        {edit === null ? (
-          <button className="play-time" aria-label="Go to time" onClick={() => draft(timecode(us, fps))}>
-            {timecode(us, fps)}
-          </button>
-        ) : (
-          <input
-            autoFocus
-            aria-label="Timecode"
-            onFocus={(e) => e.target.select()}
-            value={edit}
-            onChange={(e) => draft(e.target.value)}
-            onBlur={() => draft(null)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") draft(null);
-              if (e.key === "Enter") {
-                const time = parseSmpteTimecode(edit, fps);
-                if (time != null) seek(clamp(time, 0, total));
-                draft(null);
-              }
-            }}
-          />
-        )}
-        <span>/</span>
-        <span>{timecode(total, fps)}</span>
-      </div>
-      <div className="playback">
-        <IconButton
-          label="Previous cut"
-          className="cut-jump"
-          onClick={() => seek(source ? 0 : (edges.filter((t) => t < us - 1000).pop() ?? 0))}
-        >
-          <PreviousCut size={15} />
-        </IconButton>
-        <IconButton label="Previous frame" shortcut="←" onClick={() => step(-1)}>
-          <PreviousFrame size={17} />
-        </IconButton>
-        <IconButton
-          label={playing ? "Pause" : "Play"}
-          shortcut="Space"
-          disabled={!total}
-          className="play-btn"
-          onClick={toggle}
-        >
-          {playing ? <Pause size={21} fill="currentColor" /> : <Play size={21} fill="currentColor" />}
-        </IconButton>
-        <IconButton label="Next frame" shortcut="→" onClick={() => step(1)}>
-          <NextFrame size={17} />
-        </IconButton>
-        <IconButton
-          label="Next cut"
-          className="cut-jump"
-          onClick={() => seek(source ? total : (edges.find((t) => t > us + 1000) ?? total))}
-        >
-          <NextCut size={15} />
-        </IconButton>
-      </div>
-      <div className="screen-controls">
-        <IconButton
-          label={gain ? "Mute preview" : "Unmute preview"}
-          onClick={() => {
-            if (gain) last.current = gain;
-            studio().setMasterGain(gain ? 0 : last.current);
-          }}
-        >
-          {gain === 0 ? <VolumeX size={17} /> : gain < 0.45 ? <Volume1 size={17} /> : <Volume2 size={17} />}
-        </IconButton>
-        <Range label="Preview volume" value={gain} max={1} step={0.01} onChange={studio().setMasterGain} />
-        <IconButton label={full ? "Exit fullscreen" : "Fullscreen"} shortcut="F" onClick={toggleFull}>
-          {full ? <Minimize size={16} /> : <Maximize size={16} />}
-        </IconButton>
-      </div>
+    <div className="playback">
+      <IconButton
+        label={source ? "Go to source start" : "Previous cut"}
+        className="cut-jump"
+        onClick={() => seek(source ? 0 : (edges.filter((t) => t < now() - 1000).pop() ?? 0))}
+      >
+        <PreviousCut size={14} />
+      </IconButton>
+      <IconButton label={name("Previous frame")} shortcut="←" onClick={() => step(-1)}>
+        <PreviousFrame size={16} />
+      </IconButton>
+      <IconButton
+        label={name(playing ? "Pause" : "Play")}
+        shortcut="Space"
+        disabled={!total}
+        className="play-btn"
+        onClick={toggle}
+      >
+        {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
+      </IconButton>
+      <IconButton label={name("Next frame")} shortcut="→" onClick={() => step(1)}>
+        <NextFrame size={16} />
+      </IconButton>
+      <IconButton
+        label={source ? "Go to source end" : "Next cut"}
+        className="cut-jump"
+        onClick={() => seek(source ? total : (edges.find((t) => t > now() + 1000) ?? total))}
+      >
+        <NextCut size={14} />
+      </IconButton>
+      {children}
     </div>
   );
 }
-function SourceBar({ source: a }: { source: MediaAsset }) {
-  const start = useStudio((s) => s.sourceInUs ?? 0),
-    end = useStudio((s) => s.sourceOutUs ?? a.duration_us),
-    cursor = useStudio((s) => s.sourceTimeUs);
-  const preview = useStudio((s) => s.inspectingPreview);
+function MarkButtons({ source }: { source: boolean }) {
+  const mark = (out: boolean) => () => {
+    if (source) {
+      const { heldSource, sourceAssetId } = studio();
+      if (!sourceAssetId && heldSource) studio().openInSource(heldSource.assetId);
+    } else studio().openInSource(null);
+    markPoint(out);
+  };
+  const where = source ? " in source" : "";
+  return (
+    <div className="mark-buttons">
+      <IconButton label={"Mark in" + where} shortcut="I" onClick={mark(false)}>
+        <MarkIn size={14} />
+      </IconButton>
+      <IconButton label={"Mark out" + where} shortcut="O" onClick={mark(true)}>
+        <MarkOut size={14} />
+      </IconButton>
+    </div>
+  );
+}
+function Volume() {
+  const gain = useStudio((s) => s.masterGain);
+  const last = useRef(1);
+  return (
+    <>
+      <IconButton
+        label={gain ? "Mute preview" : "Unmute preview"}
+        onClick={() => {
+          if (gain) last.current = gain;
+          void studio().setMasterGain(gain ? 0 : last.current);
+        }}
+      >
+        {gain === 0 ? <VolumeX size={16} /> : gain < 0.45 ? <Volume1 size={16} /> : <Volume2 size={16} />}
+      </IconButton>
+      <Range label="Preview volume" value={gain} max={1} step={0.01} onChange={studio().setMasterGain} />
+    </>
+  );
+}
+
+export function SourceMonitorPanel() {
+  const id = useStudio((s) => s.sourceAssetId ?? s.heldSource?.assetId);
+  const a = useStudio((s) => toolProject(s)?.assets.find((a) => a.id === id));
+  const live = useStudio((s) => !!s.sourceAssetId);
   const playing = useStudio((s) => s.sourcePlaying);
+  const start = useStudio((s) => (s.sourceAssetId ? s.sourceInUs : s.heldSource?.inUs) ?? 0);
+  const out = useStudio((s) => (s.sourceAssetId ? s.sourceOutUs : s.heldSource?.outUs) ?? null);
+  const preview = useStudio((s) => s.inspectingPreview);
+  const mode = useStudio((s) => s.editMode);
   useEffect(() => {
-    if (desktop || !playing) return;
+    if (desktop || !playing || !a) return;
     let prev = performance.now(),
       frame = 0;
     const tick = (now: number) => {
@@ -335,39 +362,85 @@ function SourceBar({ source: a }: { source: MediaAsset }) {
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [a, playing]);
+  if (!a)
+    return (
+      <div className="empty source-empty">
+        <Film />
+        <b>No source loaded</b>
+        <p>Click a clip in the Project panel to set in and out points before you insert it.</p>
+      </div>
+    );
+  const end = out ?? a.duration_us;
+  const ratio = (a.width || 16) / (a.height || 9);
+  const wake = () => studio().openInSource(a.id);
+  const seek = (us: number) => {
+    wake();
+    studio().sourceControl(us, false);
+  };
+  const place = (ripple?: boolean) =>
+    void studio().insert(a, { at: studio().playheadUs, start, length: end - start, ripple });
   return (
-    <div className="source-bar">
-      <button title="Mark in (I)" onClick={() => patch({ sourceInUs: cursor < end ? cursor : null })}>
-        In
-      </button>
-      <button title="Mark out (O)" onClick={() => patch({ sourceOutUs: cursor > start ? cursor : null })}>
-        Out
-      </button>
-      <Range
+    <div className="source-monitor" onPointerDownCapture={() => !live && wake()}>
+      <div className="viewer">
+        <div className="viewport">
+          <div className="picture" style={{ aspectRatio: ratio, width: `min(100cqw, ${ratio * 100}cqh)` }}>
+            {a.kind === "audio" && (
+              <div className="source-wave">
+                <Wave asset={a} />
+              </div>
+            )}
+            <div className="media-plane" key={a.id}>
+              {desktop ? <NativeFrame source={a} /> : <BrowserFrame source={a} />}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="monitor-info">
+        <Timecode
+          label="Go to source time"
+          clock={sourceTime}
+          fps={a.fps || 24}
+          total={a.duration_us}
+          onSeek={seek}
+        />
+        <span className="source-name" title={a.name}>
+          {a.name}
+        </span>
+        <span className="total">{timecode(end - start, a.fps || 24)}</span>
+      </div>
+      <ScrubBar
         label="Source position"
-        max={a.duration_us}
-        value={cursor}
-        onChange={(time) => studio().sourceControl(time, false)}
+        clock={sourceTime}
+        total={a.duration_us}
+        range={start || out != null ? [start, end] : null}
+        onSeek={seek}
       />
-      <button className="secondary" onClick={() => patch({ sourceInUs: null, sourceOutUs: null })}>
-        Reset
-      </button>
-      {!preview && (
-        <button
-          className="primary"
-          onClick={() => studio().insert(a, { at: studio().playheadUs, start, length: end - start })}
-        >
-          <Plus size={14} />
-          Insert {((end - start) / SECOND).toFixed(1)}s
-        </button>
-      )}
+      <div className="transport source-bar">
+        <MarkButtons source />
+        <PlayButtons source={a} total={a.duration_us} />
+        <div className="screen-controls">
+          {!preview && (
+            <>
+              <button className="secondary" onClick={() => place(false)} title="Overwrite at the playhead">
+                Overwrite
+              </button>
+              <button
+                className="primary"
+                onClick={() => place(mode === "overwrite" ? true : undefined)}
+                title="Insert at the playhead"
+              >
+                Insert {((end - start) / SECOND).toFixed(1)}s
+              </button>
+            </>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
 
 export function ProgramMonitorPanel() {
   const p = useStudio(toolProject)!;
-  const source = useStudio((s) => toolProject(s)?.assets.find((a) => a.id === s.sourceAssetId));
   const [zoom, scale] = useState("Fit");
   const [guides, showGuides] = useState(false);
   const [full, setFull] = useState(false);
@@ -375,7 +448,13 @@ export function ProgramMonitorPanel() {
   const quality = useStudio((s) => s.qualityDivisor);
   const loop = useStudio((s) => s.loopEnabled);
   const instant = useStudio((s) => s.inspectingPreview);
-  const aspectRatio = (source?.width || p.settings.width) / (source?.height || p.settings.height);
+  const aspectRatio = p.settings.width / p.settings.height;
+  const total = useMemo(() => duration(p), [p.tracks]);
+  const range: [number, number] | null =
+    p.in_point_us != null || p.out_point_us != null
+      ? [p.in_point_us ?? 0, Math.min(p.out_point_us ?? total, total)]
+      : null;
+  const wake = () => studio().sourceAssetId && studio().openInSource(null);
   const missing = useStudio((s) =>
     s.project?.assets.some(
       (a) =>
@@ -414,12 +493,7 @@ export function ProgramMonitorPanel() {
   }, [full]);
   function move(e: PointerEvent<HTMLDivElement>) {
     const clip = findSelectedClip(p);
-    if (
-      !clip ||
-      source ||
-      instant ||
-      !p.tracks.some((t) => t.clips.includes(clip) && !t.locked && t.kind !== "audio")
-    )
+    if (!clip || instant || !p.tracks.some((t) => t.clips.includes(clip) && !t.locked && t.kind !== "audio"))
       return;
     const current = studio().playheadUs;
     if (clip.timeline_start_us > current || endOf(clip) <= current) return;
@@ -460,58 +534,40 @@ export function ProgramMonitorPanel() {
     window.addEventListener("pointercancel", stop);
   }
   return (
-    <section ref={host} aria-label="Preview" className={"monitor panel" + (full ? " full" : "")}>
-      <div className="monitor-tools">
-        {source ? (
-          <>
-            <button className="source-close" onClick={() => studio().openInSource(null)}>
-              <X size={15} />
-              Source
-            </button>
-            <h2>{source.name}</h2>
-          </>
-        ) : (
-          <>
-            <h2>Preview</h2>
-            <Menu
-              label="Aspect ratio"
-              className="aspect"
-              items={["16:9", "9:16", "1:1", "4:5", "4:3", "21:9"].map((name, i) => ({
-                label: name,
-                active: aspect(p) === name,
-                run: () =>
-                  studio().dispatch({
-                    type: "update_project_settings",
-                    settings: {
-                      ...p.settings,
-                      width: [1920, 1080, 1080, 1080, 1440, 2520][i],
-                      height: [1080, 1920, 1080, 1350, 1080, 1080][i],
-                    },
-                  }),
-              }))}
-            >
-              <ScreenRatio size={15} />
-              {aspect(p)}
-              <ChevronDown size={13} />
-            </Menu>
-          </>
-        )}
+    <section
+      ref={host}
+      aria-label="Program"
+      className={"monitor panel" + (full ? " full" : "")}
+      onPointerDownCapture={wake}
+    >
+      <div className="panel-tabs monitor-tools">
+        <h2>
+          Program<span>: {p.name}</span>
+        </h2>
         <div className="spacer" />
         <Menu
-          label="Preview zoom"
-          className="fit"
+          label="Aspect ratio"
+          className="aspect"
           align="end"
-          items={["Fit", "50%", "75%", "100%", "150%", "200%"].map((z) => ({
-            label: z,
-            active: z === zoom,
-            run: () => scale(z),
+          items={["16:9", "9:16", "1:1", "4:5", "4:3", "21:9"].map((name, i) => ({
+            label: name,
+            active: aspect(p) === name,
+            run: () =>
+              studio().dispatch({
+                type: "update_project_settings",
+                settings: {
+                  ...p.settings,
+                  width: [1920, 1080, 1080, 1080, 1440, 2520][i],
+                  height: [1080, 1920, 1080, 1350, 1080, 1080][i],
+                },
+              }),
           }))}
         >
-          {zoom}
-          <ChevronDown size={14} />
+          <ScreenRatio size={14} />
+          {aspect(p)}
         </Menu>
         <IconButton label="Safe margins" active={guides} onClick={() => showGuides(!guides)}>
-          <SafeArea size={16} />
+          <SafeArea size={14} />
         </IconButton>
         <Menu
           label="Playback options"
@@ -519,17 +575,10 @@ export function ProgramMonitorPanel() {
           className="icon"
           items={[
             { label: "Loop playback", active: loop, icon: Repeat, run: () => studio().setLoop(!loop) },
-            null,
-            ...[1, 2, 4].map((q, i) => ({
-              label: ["Full quality", "Half quality", "Quarter quality"][i],
-              active: q === quality,
-              run: () => studio().setQuality(q),
-            })),
-            null,
             { label: "Sequence settings", icon: Scaling, run: () => studio().setDialog("sequence") },
           ]}
         >
-          <MoreHorizontal size={18} />
+          <MoreHorizontal size={16} />
         </Menu>
       </div>
       <div className="viewer">
@@ -543,22 +592,16 @@ export function ProgramMonitorPanel() {
               transform: zoom === "Fit" ? "" : `scale(${parseInt(zoom) / 100})`,
             }}
           >
-            {source?.kind === "audio" && (
-              <div className="source-wave">
-                <Wave asset={source} />
-              </div>
-            )}
-            <div className="media-plane">
-              {desktop ? <NativeFrame source={source} /> : <BrowserFrame source={source} />}
-            </div>
-            {!source && !duration(p) && (
+            <div className="media-plane">{desktop ? <NativeFrame /> : <BrowserFrame />}</div>
+            <MaskOverlay />
+            {!total && (
               <div className="empty monitor-empty">
                 <Monitor size={28} />
                 <b>Your preview starts here</b>
                 <p>Drag a clip to the timeline.</p>
               </div>
             )}
-            {missing && !source && (
+            {missing && (
               <div className="empty monitor-empty">
                 <FileWarning />
                 Media offline
@@ -572,8 +615,60 @@ export function ProgramMonitorPanel() {
           </div>
         </div>
       </div>
-      {source && <SourceBar source={source} />}
-      <Transport source={source} full={full} toggleFull={toggleFull} />
+      <CameraView />
+      <div className="monitor-info counter">
+        <Timecode
+          label="Go to time"
+          clock={programTime}
+          fps={p.settings.fps}
+          total={total}
+          onSeek={(us) => void studio().seek(us)}
+        />
+        <Menu
+          label="Preview zoom"
+          className="fit"
+          items={["Fit", "50%", "75%", "100%", "150%", "200%"].map((z) => ({
+            label: z,
+            active: z === zoom,
+            run: () => scale(z),
+          }))}
+        >
+          {zoom}
+          <ChevronDown size={12} />
+        </Menu>
+        <div className="spacer" />
+        <Menu
+          label="Playback resolution"
+          className="fit"
+          align="end"
+          items={qualities.map(([q, short, label]) => ({
+            label: label + (short === "Full" ? "" : " (" + short + ")"),
+            active: q === quality,
+            run: () => studio().setQuality(q),
+          }))}
+        >
+          {qualities.find(([q]) => q === quality)?.[1] ?? "1/" + quality}
+          <ChevronDown size={12} />
+        </Menu>
+        <span className="total">{timecode(total, p.settings.fps)}</span>
+      </div>
+      <ScrubBar
+        label="Sequence position"
+        clock={programTime}
+        total={total}
+        range={range}
+        onSeek={(us) => void studio().seek(us)}
+      />
+      <div className="transport">
+        <MarkButtons source={false} />
+        <PlayButtons total={total} />
+        <div className="screen-controls">
+          <Volume />
+          <IconButton label={full ? "Exit fullscreen" : "Fullscreen"} shortcut="F" onClick={toggleFull}>
+            {full ? <Minimize size={15} /> : <Maximize size={15} />}
+          </IconButton>
+        </div>
+      </div>
     </section>
   );
 }

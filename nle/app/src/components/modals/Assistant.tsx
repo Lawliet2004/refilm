@@ -13,7 +13,6 @@ import {
   visualTrack,
   type QuickTask,
 } from "../../engine/assistant";
-import { isTauriRuntime } from "../../engine/commandBus";
 import { duration, formatSeconds, SECOND } from "../../engine/demoProject";
 import { reviewRows } from "../../engine/review";
 import { alignToMusic } from "../../engine/rhythm";
@@ -22,10 +21,9 @@ import { Modal, Select, Switch } from "../ui/Controls";
 import { Thumb } from "../ui/Media";
 
 const close = () => studio().setDialog(null);
-const desktop = isTauriRuntime();
-const tabs = ["Quick edits", "Ask AI", "Generate video", "Connect apps"] as const;
+const tabs = ["Quick edits", "Ask AI", "Generate video"] as const;
 
-function CodeBlock({ code, label = "Copy" }: { code: string; label?: string }) {
+export function CodeBlock({ code, label = "Copy" }: { code: string; label?: string }) {
   const [copied, set] = useState(false);
   return (
     <div className="codeblock">
@@ -48,72 +46,7 @@ function CodeBlock({ code, label = "Copy" }: { code: string; label?: string }) {
     </div>
   );
 }
-function Connect() {
-  const info = useStudio((s) => s.assistant);
-  const [app, set] = useState("Antigravity");
-  const path = info.mcp_path;
-  const bin = path && "'" + path.replaceAll("'", "'\\''") + "'";
-  const snippets: Record<string, string> = {
-    Antigravity: JSON.stringify({ mcpServers: { "refilm-studio": { command: path, args: [] } } }, null, 2),
-    Codex: "codex mcp add refilm-studio -- " + bin,
-    "Claude Code": "claude mcp add --transport stdio refilm-studio -- " + bin,
-  };
-  return (
-    <div className="stack">
-      <div>
-        <h3>Control this timeline over MCP</h3>
-        <p>
-          Read the cut, suggest edits, and bring back generated footage. ReFilm sends a compact shot list
-          unless the app asks for details.
-        </p>
-      </div>
-      <div className="pref">
-        <h3>Desktop app</h3>
-        <Select value={app} label="Desktop app" options={Object.keys(snippets)} onChange={set} />
-      </div>
-      {!desktop ? (
-        <p className="notice">
-          Open ReFilm desktop to connect {app}. In the browser, use Ask AI to copy a brief and bring the shot
-          list back here.
-        </p>
-      ) : (
-        <>
-          <div className="status-line">
-            <span className={info.listening ? "online" : ""} />
-            {info.listening ? "Local editor bridge listening" : "Editor bridge unavailable"}
-            <button className="ghost-button" onClick={() => studio().refreshAssistant()}>
-              Refresh
-            </button>
-          </div>
-          {path ? (
-            <>
-              <p>
-                {app === "Antigravity"
-                  ? "Add this entry to the MCP configuration in Antigravity. Keep your existing servers."
-                  : "Run this command in a terminal, then reopen " + app + "."}
-              </p>
-              <CodeBlock code={snippets[app]} />
-              <p>Keep this project open. Ask {app} to read the timeline before it makes a suggestion.</p>
-            </>
-          ) : (
-            <p className="warning">
-              Build refilm-mcp in the nle workspace and refresh to get the connection command.
-            </p>
-          )}
-          {info.last_request?.time_ms ? (
-            <small>
-              Last request from {info.last_request.client} ·{" "}
-              {new Date(info.last_request.time_ms).toLocaleTimeString()}
-            </small>
-          ) : (
-            <small>No requests received this session.</small>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-function Mode() {
+export function Mode() {
   const auto = useStudio((s) => s.assistant.automatic);
   return (
     <div className="pref mode-row">
@@ -261,20 +194,14 @@ export function Assistant() {
       footer={
         <>
           <div className="spacer" />
-          {tab === "Connect apps" ? (
-            <button className="primary" onClick={close}>
-              Done
-            </button>
-          ) : (
-            <button className="primary" disabled={disabled} onClick={submit}>
-              {gen ? <Film size={15} /> : <CutAssist size={15} />}
-              {gen
-                ? "Generate video"
-                : ask && provider !== "Copy and paste"
-                  ? "Send brief & " + (info.automatic ? "apply" : "preview")
-                  : preview}
-            </button>
-          )}
+          <button className="primary" disabled={disabled} onClick={submit}>
+            {gen ? <Film size={15} /> : <CutAssist size={15} />}
+            {gen
+              ? "Generate video"
+              : ask && provider !== "Copy and paste"
+                ? "Send brief & " + (info.automatic ? "apply" : "preview")
+                : preview}
+          </button>
         </>
       }
     >
@@ -496,7 +423,6 @@ export function Assistant() {
             </p>
           </>
         )}
-        {tab === "Connect apps" && <Connect />}
         {!!err && (
           <p className="error" role="alert">
             {err}
@@ -524,8 +450,9 @@ export function Review() {
         .slice(0, 8)
         .map((c) => files.get(c.asset_id))
         .filter((a) => !!a);
-  const title =
-    draft.changes.length === 1 && changes.length === 1 ? "Update " + changes[0].label : draft.summary;
+  // An unlabeled command is described by its raw ids. Name the track it changes instead.
+  const unlabeled = draft.changes.length === 1 && draft.changes[0] === draft.summary;
+  const title = unlabeled && changes.length === 1 ? "Update " + changes[0].label : draft.summary;
   return (
     <Modal
       title="Review edit"

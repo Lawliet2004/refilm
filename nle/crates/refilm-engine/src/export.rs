@@ -433,7 +433,7 @@ where
         }
 
         let t_us = start_us + (frame_idx as f64 * frame_step_us).round() as TimeUs;
-        let frame = match compositor.render_frame(&export_proj, t_us, width, height) {
+        let frame = match compositor.render_final_frame(&export_proj, t_us, width, height) {
             Ok(frame) => frame,
             Err(e) => {
                 drop(stdin);

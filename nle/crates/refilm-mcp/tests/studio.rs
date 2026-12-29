@@ -1,13 +1,13 @@
 //! Exercise the installed stdio protocol and a private editor socket together.
 //! No model, account, application data or system-wide editor service is needed.
 use refilm_core::{new_id, Project, ProjectStore};
-use refilm_engine::{Compositor, FrameDecoder};
-use refilm_ipc::{serve_unix, LiveSession};
+use refilm_engine::{Compositor, ExportOptions, FrameDecoder};
+use refilm_ipc::{serve_unix, LiveSession, PlaybackAction, PlaybackState, StudioHost, ViewRequest};
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
     process::Stdio,
-    sync::{atomic::Ordering, Arc},
+    sync::{atomic::Ordering, Arc, Mutex},
     time::Duration,
 };
 use tokio::{
@@ -181,4 +181,193 @@ async fn review_is_private_and_automation_is_explicit() {
     );
     assert_eq!(session.last_request.lock().unwrap().client, "ReFilm test");
     client.process.kill().await.unwrap();
+}
+
+/// Stands in for the desktop window and records what it was asked to do.
+#[derive(Default)]
+struct FakeDesktop {
+    seen: Mutex<Vec<String>>,
+    cancelled: Mutex<Vec<String>>,
+}
+impl StudioHost for FakeDesktop {
+    fn playback(&self, _: &Project, action: &PlaybackAction) -> anyhow::Result<PlaybackState> {
+        self.seen.lock().unwrap().push(format!("{action:?}"));
+        let time_us = match action {
+            PlaybackAction::Seek { time_us } => *time_us,
+            _ => 0,
+        };
+        Ok(PlaybackState {
+            time_us,
+            playing: false,
+            rate: 0.,
+            loop_enabled: false,
+        })
+    }
+    fn show(&self, view: &ViewRequest) -> anyhow::Result<()> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(format!("{:?}", view.workspace));
+        Ok(())
+    }
+    fn export(&self, _: Project, path: String, _: ExportOptions) -> anyhow::Result<Value> {
+        Ok(json!({"id":"exp_1","status":"queued","output_path":path}))
+    }
+    fn exports(&self) -> Vec<Value> {
+        vec![
+            json!({"id":"exp_1","status":"rendering"}),
+            json!({"id":"person","status":"queued"}),
+        ]
+    }
+    fn cancel_export(&self, id: &str) -> bool {
+        self.cancelled.lock().unwrap().push(id.into());
+        true
+    }
+}
+
+fn body(result: &Value) -> Value {
+    assert_ne!(result["isError"], true, "{result}");
+    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn agents_drive_the_editor_and_wait_for_approval() {
+    let mut project = Project::new("Agent QA");
+    for i in 0..3 {
+        project.tracks[0].clips.push(refilm_core::Clip::new(
+            "missing",
+            format!("Shot {i}"),
+            i * 2_000_000,
+            0,
+            2_000_000,
+        ));
+    }
+    let clip = project.tracks[0].clips[1].id.clone();
+    let session = Arc::new(LiveSession::new(
+        ProjectStore::new(project),
+        Arc::new(Compositor::new(Arc::new(FrameDecoder::new(4)))),
+        None,
+    ));
+    let desktop = Arc::new(FakeDesktop::default());
+    session.set_host(desktop.clone());
+    let mut c = Client::start(session.clone()).await;
+    let hello = c
+        .request("initialize", json!({"clientInfo":{"name":"Agent"}}))
+        .await;
+    assert!(hello["instructions"].as_str().unwrap().contains("revision"));
+
+    // Every advertised tool must be understood by the dispatcher.
+    let tools = c.request("tools/list", json!({})).await;
+    for t in tools["tools"].as_array().unwrap() {
+        let name = t["name"].as_str().unwrap();
+        if name == "wait_for_review" {
+            continue;
+        }
+        let out = c.tool(name, json!({})).await.to_string();
+        assert!(!out.contains("Unknown tool"), "{name}: {out}");
+    }
+    desktop.seen.lock().unwrap().clear();
+
+    // Showing the work never touches the cut.
+    let state = c.read(json!({})).await;
+    let now = body(
+        &c.tool("playback", json!({"action":"seek","timecode":"2.5s"}))
+            .await,
+    );
+    assert_eq!(now["time_us"], 2_500_000);
+    let shown = c
+        .tool(
+            "set_view",
+            json!({"workspace":"color","select_clip_ids":[clip]}),
+        )
+        .await;
+    assert_eq!(body(&shown)["selected"][0], clip.as_str());
+    assert_eq!(
+        c.tool("set_view", json!({"select_clip_ids":["nope"]}))
+            .await["isError"],
+        true
+    );
+    assert_eq!(
+        c.tool("set_view", json!({"wrkspace":"color"})).await["isError"],
+        true
+    );
+    assert_eq!(
+        *desktop.seen.lock().unwrap(),
+        ["Seek { time_us: 2500000 }", "Some(Color)"]
+    );
+    {
+        let store = session.store.lock().unwrap();
+        assert_eq!(store.project().playhead_us, 2_500_000);
+        assert_eq!(
+            store.project().revision,
+            state["revision"].as_u64().unwrap()
+        );
+        assert!(!store.can_undo());
+    }
+
+    let sheet = c.tool("capture_contact_sheet", json!({})).await;
+    assert_eq!(sheet["content"][1]["mimeType"], "image/png");
+    assert_eq!(
+        body(&sheet)["times_us"],
+        json!([1_000_000, 3_000_000, 5_000_000])
+    );
+    assert!(!sheet["content"][0].to_string().contains("png_base64"));
+    assert_eq!(
+        body(&c.tool("measure_frame", json!({"timecode":"1s"})).await)["time_us"],
+        1_000_000
+    );
+    let docs = c
+        .tool("describe_edits", json!({"names":["split_clip"]}))
+        .await;
+    assert_eq!(body(&docs)["commands"][0]["example"]["type"], "split_clip");
+
+    // A waiting call does not block other tools, and ends on the decision.
+    let edit = body(
+        &c.tool(
+            "set_clip_properties",
+            json!({"project_id":state["id"],"revision":state["revision"],"clip_ids":[clip],
+                "transform":{"scale_x":1.5,"scale_y":1.5}}),
+        )
+        .await,
+    );
+    assert_eq!(edit["status"], "awaiting_review");
+    let wait = json!({"jsonrpc":"2.0","id":"wait","method":"tools/call",
+        "params":{"name":"wait_for_review","arguments":{"id":edit["id"],"timeout_s":6}}});
+    c.input
+        .write_all(format!("{wait}\n").as_bytes())
+        .await
+        .unwrap();
+    c.read(json!({"clip_id":clip})).await;
+    session
+        .resolve_edit(edit["id"].as_str().unwrap(), true)
+        .unwrap();
+    let line = timeout(Duration::from_secs(3), c.output.next_line()).await;
+    let done: Value = serde_json::from_str(&line.unwrap().unwrap().unwrap()).unwrap();
+    assert_eq!(done["id"], "wait");
+    assert_eq!(body(&done["result"])["status"], "applied");
+    assert_eq!(body(&done["result"])["revision"], 1);
+
+    // Exports are queued with permission, and only the agent's own can be cancelled.
+    let path = c.file.with_extension("mp4");
+    let export = json!({"output_path":path});
+    assert_eq!(
+        c.tool("export_video", export.clone()).await["isError"],
+        true
+    );
+    session.store.lock().unwrap().review.automatic = true;
+    assert_eq!(body(&c.tool("export_video", export).await)["id"], "exp_1");
+    let relative = c
+        .tool("export_video", json!({"output_path":"film.mp4"}))
+        .await;
+    assert_eq!(relative["isError"], true);
+    let theirs = json!({"job_id":"person","cancel":true});
+    assert_eq!(c.tool("export_status", theirs).await["isError"], true);
+    c.tool("export_status", json!({"job_id":"exp_1","cancel":true}))
+        .await;
+    assert_eq!(*desktop.cancelled.lock().unwrap(), ["exp_1"]);
+
+    let calls = session.recent_calls();
+    assert!(calls.iter().all(|call| call.client == "Agent"));
+    assert!(calls.iter().any(|call| call.tool == "set_view" && !call.ok));
+    c.process.kill().await.unwrap();
 }

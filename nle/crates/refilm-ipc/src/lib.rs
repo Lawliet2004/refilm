@@ -1,4 +1,10 @@
+mod agent;
 mod assistant;
+mod tools;
+pub use agent::{
+    describe_edits, AgentCall, PlaybackAction, PlaybackState, PropertyPatch, SheetMode,
+    SheetRequest, StudioHost, ViewRequest, Workspace,
+};
 use anyhow::Context;
 pub use assistant::{compact_state, LastRequest, StateQuery};
 use base64::Engine;
@@ -8,10 +14,13 @@ use refilm_core::{
 };
 use refilm_engine::{export_project, probe_media, Compositor, ExportOptions};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
+pub use tools::{tool_definitions, INSTRUCTIONS};
 
 pub fn default_socket_path() -> PathBuf {
     if let Ok(p) = std::env::var("REFILM_IPC_SOCKET") {
@@ -47,6 +56,36 @@ pub enum IpcRequest {
         output_path: String,
         options: ExportOptions,
     },
+    /// A tool call from a connected agent. Wrapping keeps one activity log for
+    /// every tool without repeating the caller in each request.
+    Agent {
+        client: String,
+        tool: String,
+        request: Box<IpcRequest>,
+    },
+    AgentProperties {
+        client: String,
+        project_id: Option<String>,
+        revision: Option<u64>,
+        patch: PropertyPatch,
+    },
+    AgentWait {
+        id: Option<String>,
+        timeout_ms: u64,
+    },
+    AgentHistory {
+        limit: usize,
+    },
+    ExportStatus {
+        job_id: Option<String>,
+        cancel: bool,
+    },
+    ContactSheet(SheetRequest),
+    MeasureFrame {
+        time_us: Option<TimeUs>,
+    },
+    Playback(PlaybackAction),
+    View(ViewRequest),
     GetActivity,
     Dispatch {
         command: Command,
@@ -99,6 +138,11 @@ pub struct LiveSession {
     pub compositor: Arc<Compositor>,
     pub listening: std::sync::atomic::AtomicBool,
     pub last_request: Mutex<LastRequest>,
+    calls: Mutex<VecDeque<AgentCall>>,
+    agent_jobs: Mutex<Vec<String>>,
+    host: OnceLock<Arc<dyn StudioHost>>,
+    review_signal: (Mutex<()>, Condvar),
+    on_call: Option<Arc<dyn Fn(&AgentCall) + Send + Sync>>,
     on_review: Option<Arc<dyn Fn() + Send + Sync>>,
     pub on_change: Option<Arc<dyn Fn(&Project) + Send + Sync>>,
 }
@@ -112,6 +156,11 @@ impl LiveSession {
         Self {
             last_request: Mutex::default(),
             listening: std::sync::atomic::AtomicBool::new(false),
+            calls: Mutex::default(),
+            agent_jobs: Mutex::default(),
+            host: OnceLock::new(),
+            review_signal: Default::default(),
+            on_call: None,
             on_review: None,
             store: Mutex::new(store),
             compositor,
@@ -140,6 +189,42 @@ impl LiveSession {
                 "pong": true,
                 "gpu": self.compositor.is_gpu_accelerated(),
             })),
+            IpcRequest::Agent {
+                client,
+                tool,
+                request,
+            } => {
+                anyhow::ensure!(
+                    !matches!(*request, IpcRequest::Agent { .. }),
+                    "Nested agent request"
+                );
+                self.record_request(client.clone());
+                let start = Instant::now();
+                let result = self.handle_inner(*request);
+                self.log_call(AgentCall {
+                    client,
+                    tool,
+                    time_ms: self.last_request.lock().unwrap().time_ms,
+                    took_ms: start.elapsed().as_millis() as u64,
+                    ok: result.is_ok(),
+                });
+                result
+            }
+            IpcRequest::AgentProperties {
+                client,
+                project_id,
+                revision,
+                patch,
+            } => self.set_properties(patch, client, revision, project_id.as_deref()),
+            IpcRequest::AgentWait { id, timeout_ms } => {
+                self.wait_for_review(id, Duration::from_millis(timeout_ms))
+            }
+            IpcRequest::AgentHistory { limit } => self.agent_history(limit),
+            IpcRequest::ExportStatus { job_id, cancel } => self.export_status(job_id, cancel),
+            IpcRequest::ContactSheet(sheet) => self.contact_sheet(sheet),
+            IpcRequest::MeasureFrame { time_us } => self.measure_frame(time_us),
+            IpcRequest::Playback(action) => self.control_playback(action),
+            IpcRequest::View(view) => self.show(view),
             IpcRequest::AgentState { client, query } => {
                 self.record_request(client);
                 compact_state(&self.store.lock().unwrap(), query)
@@ -175,20 +260,11 @@ impl LiveSession {
                 output_path,
                 options,
             } => {
-                let project = {
-                    let store = self.store.lock().unwrap();
-                    anyhow::ensure!(
-                        store.review.automatic,
-                        "Export from ReFilm or enable automatic mode first"
-                    );
-                    store.project().clone()
-                };
-                anyhow::ensure!(
-                    !Path::new(&output_path).exists(),
-                    "Choose an unused export path"
-                );
-                export_project(&project, &output_path, &options)?;
-                Ok(serde_json::json!({"exported":output_path}))
+                let job = self.agent_export(output_path, options)?;
+                if let Some(id) = job["id"].as_str() {
+                    self.agent_jobs.lock().unwrap().push(id.to_owned());
+                }
+                Ok(job)
             }
             IpcRequest::Dispatch {
                 command,

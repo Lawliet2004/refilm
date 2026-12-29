@@ -10,6 +10,8 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:1486",
     viewport: { width: 1440, height: 900 },
+    // A missing control should fail quickly, not use up the whole test.
+    actionTimeout: 10_000,
     browserName: "chromium",
     channel: process.env.REFILM_CHROME || undefined,
     trace: "retain-on-failure",

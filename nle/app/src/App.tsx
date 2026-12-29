@@ -1,55 +1,41 @@
-import { CutAssist, ExportCut, Layout, LocalSave } from "./components/ui/StudioIcons";
 import { listen } from "@tauri-apps/api/event";
-import {
-  Check,
-  ChevronDown,
-  CircleAlert,
-  Clock3,
-  Command,
-  Cpu,
-  FilePlus2,
-  Files,
-  FolderOpen,
-  FolderPlus,
-  HardDrive,
-  History,
-  Keyboard,
-  LoaderCircle,
-  Menu as MenuIcon,
-  PanelLeft,
-  PanelRight,
-  Pencil,
-  Redo2,
-  RotateCcw,
-  Save,
-  SaveAll,
-  Settings2,
-  SlidersHorizontal,
-  Undo2,
-  Upload,
-  X,
-} from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { StudioModals } from "./components/modals/StudioModals";
+import { Check, CircleAlert, LoaderCircle, Redo2, Undo2, Upload, X } from "lucide-react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { CompactMenu, MenuBar, workspaceNames } from "./components/MenuBar";
+import { StatusBar } from "./components/StatusBar";
 import { IconButton } from "./components/ui/Button";
-import { Menu, type MenuItem } from "./components/ui/Controls";
+import { CutAssist, LocalSave } from "./components/ui/StudioIcons";
 import { ToastStack } from "./components/ui/Toast";
 import { Tooltip, TooltipProvider } from "./components/ui/Tooltip";
 import { WorkspaceLayout } from "./components/WorkspaceLayout";
 import { isTauriRuntime } from "./engine/commandBus";
 import { attachStudioShortcuts } from "./shortcuts";
-import { flushRecovery, patch, studio, useStudioStore as useStudio } from "./store/useStudioStore";
+import {
+  flushRecovery,
+  studio,
+  useStudioStore as useStudio,
+  type AgentCall,
+  type AgentView,
+  type QueuedExport,
+} from "./store/useStudioStore";
 import { ExportProgress, IngestProgressEvent, PlaybackTick, Project } from "./types";
 
+// Dialogs load after the editor is interactive, so they never delay the first frame.
+const loadModals = () => import("./components/modals/StudioModals");
+const StudioModals = lazy(() => loadModals().then((m) => ({ default: m.StudioModals })));
 const desktop = isTauriRuntime();
-function Wordmark() {
+function Logo({ size = 18 }: { size?: number }) {
   return (
-    <span className="wordmark">
-      <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <path d="M2 2h12.5a7.1 7.1 0 0 1 2.66 13.68L22.1 22H16l-7.6-10.45h6.1a2.45 2.45 0 1 0 0-4.9H2ZM2 9h5v13H2Z" />
-      </svg>
-      ReFilm
-    </span>
+    <svg
+      className="logo"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d="M2 2h12.5a7.1 7.1 0 0 1 2.66 13.68L22.1 22H16l-7.6-10.45h6.1a2.45 2.45 0 1 0 0-4.9H2ZM2 9h5v13H2Z" />
+    </svg>
   );
 }
 function ProjectName() {
@@ -92,19 +78,6 @@ function ProjectName() {
           {name}
         </button>
       )}
-      <Menu
-        label="Project options"
-        align="center"
-        className="project-options"
-        items={[
-          { label: "Rename project", icon: Pencil, run: edit },
-          { label: "Sequence settings", icon: SlidersHorizontal, run: () => studio().setDialog("sequence") },
-          { label: "Save project", icon: Save, run: () => studio().saveProject() },
-          { label: "Version history", icon: History, run: () => studio().setDialog("history") },
-        ]}
-      >
-        <ChevronDown size={15} />
-      </Menu>
       <Tooltip label={status}>
         <button className="autosave" aria-label={status} onClick={() => studio().saveProject()}>
           {disk === "failed" ? (
@@ -119,36 +92,12 @@ function ProjectName() {
     </div>
   );
 }
-export function projectMenu(): MenuItem[] {
-  const s = studio();
-  return [
-    { label: "New project", hint: "Ctrl N", icon: FilePlus2, run: () => s.setDialog("new") },
-    { label: "Open project", hint: "Ctrl O", icon: FolderOpen, run: s.openProject },
-    { label: "Recent projects", icon: Clock3, run: () => s.setDialog("open") },
-    { label: "Save project", hint: "Ctrl S", icon: Save, run: () => s.saveProject() },
-    ...(desktop ? [{ label: "Save as…", icon: SaveAll, run: () => s.saveProject(true) }] : []),
-    { label: "Open sample project", icon: Files, run: () => s.setDialog("confirm") },
-    null,
-    { label: "Import media", icon: Upload, hint: "Ctrl I", run: s.importMedia },
-    { label: "Import folder", icon: FolderPlus, run: s.importFolder },
-    { label: "Sequence settings", icon: SlidersHorizontal, run: () => s.setDialog("sequence") },
-    { label: "Export video", hint: "Ctrl E", icon: ExportCut, run: () => s.setDialog("export") },
-    ...(desktop ? [{ label: "Export to Shotcut", icon: HardDrive, run: s.exportShotcutMlt }] : []),
-    null,
-    { label: "History", icon: Clock3, run: () => s.setDialog("history") },
-    { label: "Find a command", icon: Command, hint: "Ctrl P", run: () => s.setDialog("commands") },
-    { label: "Keyboard shortcuts", icon: Keyboard, hint: "?", run: () => s.setDialog("shortcuts") },
-    ...(desktop ? [{ label: "Hardware & drivers", icon: Cpu, run: () => s.setHardwareModalOpen(true) }] : []),
-    { label: "Preferences", icon: Settings2, run: () => s.setDialog("settings") },
-  ];
-}
 function Header() {
-  const history = useStudio((s) => s.history);
   const index = useStudio((s) => s.undoIndex);
-  const pending = useStudio((s) => s.assistant.pending);
+  const last = useStudio((s) => s.history.length - 1);
+  const pending = useStudio((s) => !!s.assistant.pending);
   const planning = useStudio((s) => s.planning);
-  const left = useStudio((s) => s.libraryOpen),
-    right = useStudio((s) => s.inspectorOpen);
+  const workspace = useStudio((s) => s.workspace);
   const render = useStudio((s) =>
     s.exportJobs.find((j) => j.status === "rendering" || j.status === "queued"),
   );
@@ -156,86 +105,51 @@ function Header() {
   return (
     <header className="topbar">
       <div className="bar-left">
-        <Menu className="brand-button" label="ReFilm menu" items={projectMenu()}>
-          <Wordmark />
-          <ChevronDown size={14} />
-          <MenuIcon className="mobile-menu" size={19} />
-        </Menu>
-        <i className="divider" />
+        <Logo />
+        <CompactMenu />
+        <MenuBar />
         <IconButton
           label="Undo"
           disabled={index <= 0 || previewing}
           shortcut="Ctrl Z"
           onClick={() => studio().undo()}
         >
-          <Undo2 size={18} />
+          <Undo2 size={15} />
         </IconButton>
         <IconButton
           label="Redo"
-          disabled={index >= history.length - 1 || previewing}
+          disabled={index >= last || previewing}
           shortcut="Ctrl Shift Z"
           onClick={() => studio().redo()}
         >
-          <Redo2 size={18} />
-        </IconButton>
-        <IconButton
-          className="history-button"
-          label="Edit history"
-          onClick={() => studio().setDialog("history")}
-        >
-          <History size={17} />
+          <Redo2 size={15} />
         </IconButton>
       </div>
-      <ProjectName />
+      <nav className="workspaces" aria-label="Workspaces">
+        {workspaceNames.map(([id, name]) => (
+          <button
+            key={id}
+            aria-label={name + " workspace"}
+            aria-pressed={workspace === id}
+            onClick={() => studio().setWorkspace(id)}
+          >
+            {name}
+          </button>
+        ))}
+      </nav>
       <div className="bar-right">
-        <Menu
-          label="Workspace layout"
-          align="end"
-          className="layout-button"
-          items={[
-            {
-              label: "Media library",
-              icon: PanelLeft,
-              active: left,
-              run: () => patch({ libraryOpen: !left }),
-            },
-            {
-              label: "Inspector",
-              icon: PanelRight,
-              active: right,
-              run: () => patch({ inspectorOpen: !right }),
-            },
-            {
-              label: "Focus on playback",
-              icon: Layout,
-              run: () => patch({ libraryOpen: false, inspectorOpen: false }),
-            },
-            null,
-            {
-              label: "Reset layout",
-              icon: RotateCcw,
-              run: () => {
-                patch({ libraryOpen: true, inspectorOpen: true, fit: true });
-                window.dispatchEvent(new Event("reset-layout"));
-              },
-            },
-          ]}
-        >
-          <Layout size={19} />
-          <ChevronDown size={13} />
-        </Menu>
-        <i className="divider" />
-        <button
-          className={"assist-btn" + (pending ? " pending" : "")}
-          aria-label={pending ? "Review edits" : "AI Assist"}
-          onClick={() => studio().setDialog(pending ? "review" : "assistant")}
-        >
-          {planning ? <LoaderCircle size={16} className="spin" /> : <CutAssist size={16} />}
-          <span>{pending ? "Review edits" : planning ? "Working…" : "AI Assist"}</span>
-        </button>
+        <ProjectName />
+        {(pending || planning) && (
+          <button
+            className="review-button"
+            onClick={() => studio().setDialog(pending ? "review" : "assistant")}
+          >
+            {planning && !pending && <LoaderCircle size={14} className="spin" />}
+            {pending ? "Review edits" : "Working…"}
+          </button>
+        )}
         <button className="primary export-button" onClick={() => studio().setDialog("export")}>
-          <ExportCut size={16} />
-          <span>{render ? Math.round(render.progress) + "%" : "Export"}</span>
+          {render ? Math.round(render.progress) + "%" : "Export"}
         </button>
       </div>
     </header>
@@ -275,11 +189,13 @@ export function App() {
   const projectId = useStudio((s) => s.project?.id);
   const startupError = useStudio((s) => s.startupError);
   const [dropping, setDropping] = useState(false);
+  const busy = useStudio((s) => !!s.dialog || s.hardwareModalOpen);
   useEffect(() => {
     const s = studio();
     void s.init();
     const detach = attachStudioShortcuts();
     window.addEventListener("pagehide", flushRecovery);
+    const warm = window.setTimeout(loadModals, 1200);
     const listeners = desktop
       ? [
           listen<Project>("project-updated", (e) => s.setProjectFromEvent(e.payload)),
@@ -287,11 +203,17 @@ export function App() {
           listen<ExportProgress>("export-progress", (e) => s.applyExportProgress(e.payload)),
           listen<IngestProgressEvent>("ingest-progress", (e) => s.applyIngestProgress(e.payload)),
           listen("assistant-updated", () => s.refreshAssistant()),
+          listen<AgentCall>("agent-call", (e) => s.recordAgentCall(e.payload)),
+          listen<AgentView>("agent-view", (e) => s.applyAgentView(e.payload)),
+          // The engine already switched to the sequence before it started moving.
+          listen("agent-playback", () => s.yieldSource()),
+          listen<QueuedExport>("export-queued", (e) => s.adoptExport(e.payload)),
           listen<{ paths: string[] }>("tauri://drag-drop", (e) => s.importMediaPaths(e.payload.paths)),
         ]
       : [];
     return () => {
       window.removeEventListener("pagehide", flushRecovery);
+      clearTimeout(warm);
       detach();
       for (const listener of listeners) void listener.then((fn) => fn());
     };
@@ -299,7 +221,7 @@ export function App() {
   if (!projectId)
     return (
       <div className="boot">
-        <Wordmark />
+        <Logo size={34} />
         {startupError ? (
           <>
             <p>{startupError}</p>
@@ -333,8 +255,9 @@ export function App() {
       >
         <Header />
         <WorkspaceLayout />
+        <StatusBar />
         <ReviewStrip />
-        <StudioModals />
+        <Suspense fallback={null}>{busy && <StudioModals />}</Suspense>
         <ToastStack />
         {dropping && (
           <div className="file-drop">

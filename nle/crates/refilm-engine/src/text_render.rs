@@ -1,34 +1,50 @@
 use crate::decoder::RgbaFrame;
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
-use refilm_core::TextStyle;
+use refilm_core::{TextFont, TextStyle};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
-static SYSTEM_FONT: OnceLock<Option<FontArc>> = OnceLock::new();
+const SANS: &[&str] = &[
+    "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
+    "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+    "C:\\Windows\\Fonts\\segoeui.ttf",
+];
+const SERIF: &[&str] = &[
+    "/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+    "/System/Library/Fonts/Supplemental/Georgia Bold.ttf",
+    "C:\\Windows\\Fonts\\georgiab.ttf",
+];
+const MONO: &[&str] = &[
+    "/usr/share/fonts/truetype/noto/NotoSansMono-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf",
+    "/System/Library/Fonts/Menlo.ttc",
+    "C:\\Windows\\Fonts\\consolab.ttf",
+];
 
-fn load_font() -> Option<&'static FontArc> {
-    SYSTEM_FONT
+fn load_font(family: TextFont) -> Option<&'static FontArc> {
+    static LOADED: [OnceLock<Option<FontArc>>; 3] = [const { OnceLock::new() }; 3];
+    let (slot, files) = match family {
+        TextFont::Sans => (0, SANS),
+        TextFont::Serif => (1, SERIF),
+        TextFont::Mono => (2, MONO),
+    };
+    LOADED[slot]
         .get_or_init(|| {
-            let candidates: Vec<PathBuf> = vec![
-                PathBuf::from("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"),
-                PathBuf::from("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"),
-                PathBuf::from("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
-                PathBuf::from("/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
-                PathBuf::from("/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf"),
-                PathBuf::from("/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf"),
-                PathBuf::from("/System/Library/Fonts/Helvetica.ttc"),
-                PathBuf::from("C:\\Windows\\Fonts\\segoeui.ttf"),
-            ];
-            for path in candidates {
-                if let Ok(bytes) = std::fs::read(&path) {
-                    if let Ok(font) = FontArc::try_from_vec(bytes) {
-                        tracing::info!("ReFilm text engine loaded font: {}", path.display());
-                        return Some(font);
-                    }
-                }
-            }
-            None
+            // A missing family falls back to plain text rather than to nothing.
+            files
+                .iter()
+                .chain(SANS)
+                .map(PathBuf::from)
+                .find_map(|path| FontArc::try_from_vec(std::fs::read(path).ok()?).ok())
         })
         .as_ref()
 }
@@ -142,27 +158,25 @@ impl TextRasterCache {
         &self,
         text: &str,
         style: &TextStyle,
+        reveal: f32,
         width: u32,
         height: u32,
     ) -> RgbaFrame {
-        let key = format!(
-            "{width}x{height}|{:.1}|{}|{}|{:.2}|{}|{:.2}|{text}",
-            style.font_size,
-            style.color,
-            style.bg_color,
-            style.bg_opacity,
-            style.align,
-            style.position_y
-        );
+        // Every field of the style changes the picture, so all of it is the key.
+        let total = text.chars().count();
+        let shown = (total as f32 * reveal.clamp(0.0, 1.0)).round() as usize;
+        let key = format!("{width}x{height}|{shown}|{style:?}|{text}");
         if let Ok(g) = self.cache.lock() {
             if let Some(hit) = g.get(&key) {
                 return hit.clone();
             }
         }
 
-        let frame = rasterize_text_frame(text, style, width, height);
+        let frame = rasterize_text_frame(text, style, shown, width, height);
         if let Ok(mut g) = self.cache.lock() {
-            if g.len() > 128 {
+            // Full-size frames: at 4K, 24 of them already take 800 MB.
+            let limit = (256 * 1024 * 1024 / frame.data.len().max(1)).clamp(2, 128);
+            if g.len() >= limit {
                 g.clear();
             }
             g.insert(key, frame.clone());
@@ -171,7 +185,14 @@ impl TextRasterCache {
     }
 }
 
-pub fn rasterize_text_frame(text: &str, style: &TextStyle, width: u32, height: u32) -> RgbaFrame {
+/// `shown` characters are drawn, laid out as if all of them were.
+pub fn rasterize_text_frame(
+    text: &str,
+    style: &TextStyle,
+    shown: usize,
+    width: u32,
+    height: u32,
+) -> RgbaFrame {
     let w = width.max(16) as usize;
     let h = height.max(16) as usize;
     let mut data = vec![0u8; w * h * 4];
@@ -184,7 +205,7 @@ pub fn rasterize_text_frame(text: &str, style: &TextStyle, width: u32, height: u
         };
     }
 
-    let Some(font) = load_font() else {
+    let Some(font) = load_font(style.font) else {
         return RgbaFrame {
             width,
             height,
@@ -193,7 +214,7 @@ pub fn rasterize_text_frame(text: &str, style: &TextStyle, width: u32, height: u
     };
 
     // Scale font proportionally relative to 1080p reference height
-    let px_size = (style.font_size * (height as f32 / 1080.0)).clamp(12.0, 240.0);
+    let px_size = (style.font_size * (height as f32 / 1080.0)).clamp(4.0, 1200.0);
     let scale = PxScale::from(px_size);
     let scaled_font = font.as_scaled(scale);
     let max_line_w = (w as f32) * 0.84;
@@ -236,7 +257,10 @@ pub fn rasterize_text_frame(text: &str, style: &TextStyle, width: u32, height: u
         .fold(0.0f32, f32::max);
 
     let center_y = (style.position_y.clamp(0.1, 0.94)) * (h as f32);
-    let block_top = (center_y - total_text_h * 0.5).clamp(12.0, (h as f32) - total_text_h - 12.0);
+    // Text taller than the frame starts at the top.
+    let block_top = (center_y - total_text_h * 0.5)
+        .min(h as f32 - total_text_h - 12.0)
+        .max(12.0);
 
     let pad_x = (px_size * 0.45).round();
     let pad_y = (px_size * 0.24).round();
@@ -265,8 +289,11 @@ pub fn rasterize_text_frame(text: &str, style: &TextStyle, width: u32, height: u
         style.bg_opacity,
     );
 
-    let shadow_off = (px_size * 0.05).round().max(1.0) as i32;
     let ascent = scaled_font.ascent();
+    // Collect the letters first, so an outline or shadow never covers a neighbour.
+    let mut mask = vec![0f32; w * h];
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0usize, 0usize);
+    let mut left = shown;
 
     for (li, line) in lines.iter().enumerate() {
         let lw = measure_line_width(&scaled_font, line);
@@ -280,6 +307,10 @@ pub fn rasterize_text_frame(text: &str, style: &TextStyle, width: u32, height: u
         let mut caret_x = start_x;
         let mut prev_glyph = None;
         for ch in line.chars() {
+            if left == 0 {
+                break;
+            }
+            left -= 1;
             let gid = font.glyph_id(ch);
             if let Some(prev) = prev_glyph {
                 caret_x += scaled_font.kern(prev, gid);
@@ -287,20 +318,58 @@ pub fn rasterize_text_frame(text: &str, style: &TextStyle, width: u32, height: u
             let glyph = gid.with_scale_and_position(scale, ab_glyph::point(caret_x, baseline_y));
             if let Some(outlined) = font.outline_glyph(glyph) {
                 let bounds = outlined.px_bounds();
-                // Subtle drop shadow for legibility
-                outlined.draw(|gx, gy, cov| {
-                    let px = bounds.min.x as i32 + gx as i32 + shadow_off;
-                    let py = bounds.min.y as i32 + gy as i32 + shadow_off;
-                    blend_pixel(&mut data, w, h, px, py, [0, 0, 0], cov * 0.55);
-                });
                 outlined.draw(|gx, gy, cov| {
                     let px = bounds.min.x as i32 + gx as i32;
                     let py = bounds.min.y as i32 + gy as i32;
-                    blend_pixel(&mut data, w, h, px, py, fg_rgb, cov);
+                    if px < 0 || py < 0 || px >= w as i32 || py >= h as i32 {
+                        return;
+                    }
+                    let (px, py) = (px as usize, py as usize);
+                    mask[py * w + px] = mask[py * w + px].max(cov);
+                    (x0, y0) = (x0.min(px), y0.min(py));
+                    (x1, y1) = (x1.max(px + 1), y1.max(py + 1));
                 });
             }
             caret_x += scaled_font.h_advance(gid);
             prev_glyph = Some(gid);
+        }
+        // The space where a line wrapped was typed too.
+        left = left.saturating_sub(1);
+    }
+
+    let shadow_off = (px_size * 0.05).round().max(1.0) as i32;
+    let stroke = (style.stroke_width * height as f32 / 1080.0).clamp(0.0, 40.0);
+    let stroke_rgb = parse_hex_color(&style.stroke_color, [20, 20, 28]);
+    let pad = shadow_off + stroke.ceil() as i32 + 1;
+    let at = |x: i32, y: i32| {
+        if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
+            0.0
+        } else {
+            mask[y as usize * w + x as usize]
+        }
+    };
+    let ring: Vec<(i32, i32)> = (0..24)
+        .flat_map(|i| {
+            let (sin, cos) = (i as f32 * std::f32::consts::TAU / 24.0).sin_cos();
+            [stroke, stroke * 0.5].map(|r| ((cos * r).round() as i32, (sin * r).round() as i32))
+        })
+        .collect();
+    if x1 > x0 {
+        let xs = (x0 as i32 - pad).max(0)..(x1 as i32 + pad).min(w as i32);
+        for y in (y0 as i32 - pad).max(0)..(y1 as i32 + pad).min(h as i32) {
+            for x in xs.clone() {
+                let shade = at(x - shadow_off, y - shadow_off) * style.shadow.clamp(0.0, 1.0);
+                blend_pixel(&mut data, w, h, x, y, [0, 0, 0], shade);
+                let fill = at(x, y);
+                if stroke > 0.05 {
+                    // Outlines under a pixel wide fade instead of vanishing.
+                    let edge = ring
+                        .iter()
+                        .fold(fill, |m, (dx, dy)| m.max(at(x + dx, y + dy)));
+                    blend_pixel(&mut data, w, h, x, y, stroke_rgb, edge * stroke.min(1.0));
+                }
+                blend_pixel(&mut data, w, h, x, y, fg_rgb, fill);
+            }
         }
     }
 

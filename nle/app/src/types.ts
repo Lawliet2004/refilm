@@ -11,9 +11,17 @@ export type TransitionKind =
   | "wipe_up"
   | "wipe_down"
   | "push_left"
+  | "push_right"
+  | "push_up"
+  | "push_down"
+  | "iris"
+  | "blur"
   | "zoom";
+export type TextFont = "sans" | "serif" | "mono";
+export type TextAnimation = "none" | "fade" | "rise" | "pop" | "typewriter";
 
-export type ToolId = "select" | "razor" | "ripple" | "roll" | "slip" | "slide" | "hand" | "zoom" | "text";
+export type ToolId =
+  "select" | "razor" | "ripple" | "roll" | "slip" | "slide" | "stretch" | "hand" | "zoom" | "text";
 
 export type WorkspaceId = "edit" | "cut" | "color" | "audio" | "captions" | "agent";
 export type ThemeMode = "dark" | "light";
@@ -87,6 +95,10 @@ export interface TextStyle {
   stroke_width: number;
   align: "left" | "center" | "right";
   position_y: number;
+  stroke_color?: string;
+  shadow?: number;
+  font?: TextFont;
+  animation?: TextAnimation;
 }
 
 export interface ColorGrade {
@@ -133,14 +145,64 @@ export interface Effect {
   params: Record<string, unknown>;
 }
 
+export interface Mask {
+  shape: "rectangle" | "ellipse" | "line";
+  /** Hide the outside, or only limit effects and color to the inside. */
+  mode: "cut" | "effects";
+  /** Centre, measured from the middle of the picture. */
+  x: number;
+  y: number;
+  /** Shares of the picture's own size. */
+  width: number;
+  height: number;
+  rotation_deg: number;
+  feather: number;
+  invert: boolean;
+}
+
+export interface Angle {
+  asset_id: string;
+  name: string;
+  /** Where this recording is when the group's clock reads zero. */
+  offset_us: number;
+}
+export interface Multicam {
+  id: string;
+  name: string;
+  angles: Angle[];
+}
+
+export interface PluginParam {
+  id: string;
+  name: string;
+  min?: number;
+  max?: number;
+  default: number;
+}
+/** A picture effect written as a GLSL function. Stored in the project. */
+export interface Plugin {
+  id: string;
+  name: string;
+  about?: string;
+  author?: string;
+  params?: PluginParam[];
+  code: string;
+}
+
 export interface Clip {
   id: string;
   asset_id: string;
   name: string;
   timeline_start_us: number;
+  /** Media time of the first frame. A reversed clip runs down from here. */
   source_in_us: number;
   duration_us: number;
   speed: number;
+  /** Hold one frame for the whole clip. */
+  freeze?: boolean;
+  reverse?: boolean;
+  mask?: Mask | null;
+  multicam_id?: string | null;
   enabled: boolean;
   blend_mode: BlendMode;
   linked_clip_id?: string | null;
@@ -220,6 +282,8 @@ export interface Project {
   transcripts?: TranscriptSegment[];
   selected_clip_ids: string[];
   revision: number;
+  multicams?: Multicam[];
+  plugins?: Plugin[];
 }
 
 export interface ActivityEntry {

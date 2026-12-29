@@ -119,7 +119,19 @@ impl LiveSession {
         self
     }
 
+    /// Called once per tool call, after it finishes.
+    pub fn with_call_callback(
+        mut self,
+        callback: impl Fn(&AgentCall) + Send + Sync + 'static,
+    ) -> Self {
+        self.on_call = Some(Arc::new(callback));
+        self
+    }
+
     pub(crate) fn signal_review(&self) {
+        // Taking the lock closes the gap between a waiter's check and its wait.
+        drop(self.review_signal.0.lock().unwrap());
+        self.review_signal.1.notify_all();
         if let Some(cb) = &self.on_review {
             cb();
         }
@@ -131,7 +143,6 @@ impl LiveSession {
             .unwrap_or_default()
             .as_millis() as u64;
         *self.last_request.lock().unwrap() = LastRequest { client, time_ms };
-        self.signal_review();
     }
 
     pub fn submit_edit(

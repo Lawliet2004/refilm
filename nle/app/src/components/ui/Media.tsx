@@ -64,6 +64,7 @@ export function Wave({
   gain = 1,
   fadeIn = 0,
   fadeOut = 0,
+  warp,
 }: {
   asset: MediaAsset;
   start?: number;
@@ -71,6 +72,8 @@ export function Wave({
   gain?: number;
   fadeIn?: number;
   fadeOut?: number;
+  /** Position in the media for each point along the width, when it is not a straight run. */
+  warp?: (along: number) => number;
 }) {
   const peaks = useStudio((s) => s.waveforms[asset.id]);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -91,8 +94,11 @@ export function Wave({
       const cnt = peaks.length;
       for (let x = 0; x < w; x += 1.8) {
         const f = x / w;
-        const a = (start + f * length) * cnt,
-          b = a + (1.8 * length * cnt) / w;
+        const g = Math.min(1, (x + 1.8) / w);
+        const from = (warp ? warp(f) : start + f * length) * cnt,
+          to = (warp ? warp(g) : start + g * length) * cnt;
+        const a = Math.max(0, Math.min(from, to)),
+          b = Math.max(from, to);
         let amp = 0;
         for (let k = Math.floor(a); k < Math.min(Math.ceil(b), cnt); k++)
           amp = Math.max(amp, Math.abs(peaks[k]));
@@ -105,6 +111,6 @@ export function Wave({
     observer.observe(el);
     draw();
     return () => observer.disconnect();
-  }, [peaks, start, length, gain, fadeIn, fadeOut]);
+  }, [peaks, start, length, gain, fadeIn, fadeOut, warp]);
   return <canvas aria-hidden ref={canvas} className="wave" />;
 }

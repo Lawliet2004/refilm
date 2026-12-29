@@ -42,14 +42,14 @@ p {
   overflow-wrap: anywhere;
 }
 h2 {
-  font-size: 14px;
-  letter-spacing: -0.024em;
-  font-weight: 610;
+  font-size: 13px;
+  letter-spacing: -0.01em;
+  font-weight: 590;
 }
 h3 {
-  font-size: 13px;
+  font-size: 12px;
   letter-spacing: -0.006em;
-  font-weight: 585;
+  font-weight: 570;
 }
 small {
   font-size: 11px;
@@ -116,7 +116,6 @@ svg.lucide-cut-assist path {
   fill: currentColor;
 }
 .rf-icon-btn svg,
-.library-tab svg,
 .timeline svg {
   pointer-events: none;
 }
@@ -182,7 +181,7 @@ fieldset:disabled {
   display: block;
   height: 18px;
   width: 1px;
-  background: var(--stroke);
+  background: var(--line);
   margin: 0 7px;
   flex: none;
 }
@@ -214,13 +213,13 @@ fieldset:disabled {
 }
 .icon,
 .rf-icon-btn,
-.menu-trigger:not(.brand-button) {
+.menu-trigger {
   border-radius: var(--radius-control);
   color: var(--sub);
 }
 .icon:not(:disabled):hover,
 .rf-icon-btn:not(:disabled):hover,
-.menu-trigger:not(.brand-button):hover,
+.menu-trigger:hover,
 .menu-trigger[data-state="open"] {
   background: var(--hover);
   color: var(--text);
@@ -252,9 +251,9 @@ button.selected:hover,
 .ghost-button,
 .import-btn,
 .destructive {
-  padding: 0 13px;
-  height: 33px;
-  font-size: 13px;
+  padding: 0 12px;
+  height: 28px;
+  font-size: 12px;
   flex-shrink: 0;
   border-radius: var(--radius-control);
   font-weight: 560;
@@ -283,13 +282,13 @@ button.selected:hover,
 .primary,
 .rf-btn--primary {
   background: var(--primary);
-  color: #091627;
+  color: var(--on-primary);
   font-weight: 610;
 }
 .primary:not(:disabled):hover,
 .rf-btn--primary:not(:disabled):hover {
-  background: #94c3ff;
-  color: #091627;
+  background: var(--primary-hover);
+  color: var(--on-primary);
 }
 .destructive {
   background: var(--destructive);
@@ -431,7 +430,7 @@ textarea:hover,
   transition: transform 0.18s var(--curve);
 }
 .switch[aria-checked="true"] {
-  background: #397ddb;
+  background: var(--primary);
 }
 .switch[aria-checked="true"] span {
   transform: translateX(14px);
@@ -441,12 +440,15 @@ textarea:hover,
   z-index: 550;
   background: var(--raised);
   box-shadow: var(--shadow);
-  padding: 5px;
-  border-radius: 7px;
+  padding: 4px;
+  border-radius: 4px;
   border: 1px solid var(--border);
 }
 .rf-menu {
-  max-height: var(--radix-dropdown-menu-content-available-height);
+  max-height: min(
+    86vh,
+    var(--radix-dropdown-menu-content-available-height, var(--radix-context-menu-content-available-height))
+  );
   overflow: auto;
   min-width: 180px;
   max-width: min(92vw, 380px);
@@ -454,30 +456,40 @@ textarea:hover,
 .rf-menu-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  cursor: pointer;
-  color: var(--sub);
-  font-size: 13px;
-  min-height: 33px;
-  border-radius: var(--radius-control);
+  gap: 8px;
+  cursor: default;
+  color: var(--text);
+  font-size: 12px;
+  min-height: 24px;
+  border-radius: 2px;
   outline: none;
-  padding: 7px 10px;
+  padding: 3px 10px 3px 7px;
   white-space: nowrap;
 }
 .rf-menu-item > span {
   flex: 1;
 }
 .rf-menu-item[data-highlighted] {
-  background: var(--hover);
-  color: var(--text);
+  background: var(--primary);
+  color: #fff;
 }
-.rf-menu-item.is-danger {
+.rf-menu-item[data-highlighted] :is(kbd, .accent) {
+  color: inherit;
+}
+.rf-menu-item > kbd {
+  margin-left: 20px;
+}
+.menu-gap {
+  width: 15px;
+  flex: none;
+}
+.rf-menu-item.is-danger:not([data-highlighted]) {
   color: var(--error);
 }
 .rf-menu-sep {
   height: 1px;
   background: var(--border);
-  margin: 5px;
+  margin: 4px 6px;
 }
 .rf-tooltip {
   display: flex;

@@ -10,6 +10,10 @@
     "refilm-http": {
       "type": "http",
       "url": "http://127.0.0.1:8787/mcp"
+    },
+    "refilm-studio": {
+      "command": "./nle/studio",
+      "args": ["--mcp"]
     }
   }
 }

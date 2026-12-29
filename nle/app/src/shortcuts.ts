@@ -1,16 +1,26 @@
+import { workspaceNames } from "./components/MenuBar";
 import { tools } from "./components/panels/TimelinePanel";
 import {
+  addAdjustment,
+  closeGaps,
   copySelection,
   cutSelection,
   duplicate,
+  freezeFrame,
   mark,
+  markPoint,
   pasteAttributes,
   pasteClips,
   remove,
+  saveFrame,
+  selectAfter,
   split,
+  toggleReverse,
+  trimToPlayhead,
   zoom,
 } from "./engine/actions";
 import { duration, SECOND } from "./engine/demoProject";
+import { cutTo } from "./engine/multicam";
 import { patch, studio, toolProject } from "./store/useStudioStore";
 
 export type Shortcut = { label: string; keys: string; run: () => unknown };
@@ -20,21 +30,6 @@ function step(delta: number) {
   if (!s.sourceAssetId) return s.stepFrames(delta);
   const a = toolProject(s)?.assets.find((a) => a.id === s.sourceAssetId);
   if (a) s.sourceControl(s.sourceTimeUs + Math.round((delta * SECOND) / (a.fps || 24)), false);
-}
-function point(out: boolean) {
-  const s = studio();
-  if (s.sourceAssetId) {
-    if (out)
-      patch({
-        sourceOutUs: s.sourceTimeUs,
-        sourceInUs: (s.sourceInUs ?? 0) >= s.sourceTimeUs ? null : s.sourceInUs,
-      });
-    else
-      patch({
-        sourceInUs: s.sourceTimeUs,
-        sourceOutUs: (s.sourceOutUs ?? Infinity) <= s.sourceTimeUs ? null : s.sourceOutUs,
-      });
-  } else void s.dispatch({ type: "set_in_out", [out ? "out_point_us" : "in_point_us"]: s.playheadUs });
 }
 function toggle() {
   const s = studio();
@@ -62,6 +57,11 @@ function edge(end: boolean) {
         : 0,
     );
 }
+function showInspector(inspector: "Speed" | "Video") {
+  const s = studio();
+  if (!s.controlsDocked) s.showPanel("controls");
+  patch({ inspector, inspectorOpen: true });
+}
 export const commands: Shortcut[] = [
   cmd("Space", "Play or pause", toggle),
   cmd("J", "Shuttle backward", () => shuttle(-1)),
@@ -73,8 +73,8 @@ export const commands: Shortcut[] = [
   cmd("Shift →", "Forward ten frames", () => step(10)),
   cmd("Home", "Go to start", () => edge(false)),
   cmd("End", "Go to end", () => edge(true)),
-  cmd("I", "Mark in", () => point(false)),
-  cmd("O", "Mark out", () => point(true)),
+  cmd("I", "Mark in", () => markPoint(false)),
+  cmd("O", "Mark out", () => markPoint(true)),
   cmd("M", "Add marker", mark),
   cmd("F", "Full screen", () => window.dispatchEvent(new Event("refilm-fullscreen"))),
   cmd("Ctrl K", "Split at playhead", () => split()),
@@ -85,6 +85,15 @@ export const commands: Shortcut[] = [
   cmd("Ctrl D", "Duplicate clip", () => duplicate()),
   cmd("Delete", "Delete selection", () => remove()),
   cmd("Shift Delete", "Ripple delete", () => remove(true)),
+  cmd("Q", "Trim start to playhead", () => trimToPlayhead("start")),
+  cmd("W", "Trim end to playhead", () => trimToPlayhead("end")),
+  cmd("Shift F", "Freeze frame", () => freezeFrame()),
+  cmd("", "Play clip backwards", () => toggleReverse()),
+  cmd("", "Speed ramp", () => showInspector("Speed")),
+  cmd("", "Mask", () => showInspector("Video")),
+  cmd("", "Create multicam", () => studio().setDialog("multicam")),
+  cmd("", "Close all gaps", closeGaps),
+  cmd("", "Add adjustment layer", addAdjustment),
   cmd("Ctrl Z", "Undo", () => studio().undo()),
   cmd("Ctrl Shift Z", "Redo", () => studio().redo()),
   cmd("Ctrl A", "Select all clips", () =>
@@ -94,6 +103,7 @@ export const commands: Shortcut[] = [
         .flatMap((t) => t.clips.map((c) => c.id)),
     ),
   ),
+  cmd("A", "Select clips after playhead", selectAfter),
   cmd("S", "Toggle snapping", () => patch({ snapping: !studio().snapping })),
   cmd("+", "Zoom in", () => zoom(1.35)),
   cmd("-", "Zoom out", () => zoom(1 / 1.35)),
@@ -103,8 +113,12 @@ export const commands: Shortcut[] = [
   cmd("Ctrl S", "Save project", () => studio().saveProject()),
   cmd("Ctrl I", "Import media", () => studio().importMedia()),
   cmd("Ctrl E", "Export video", () => studio().setDialog("export")),
+  cmd("Ctrl Shift E", "Save frame as image", saveFrame),
   cmd("Ctrl P", "Find a command", () => studio().setDialog("commands")),
   cmd("Ctrl .", "AI Assist", () => studio().setDialog(studio().assistant.pending ? "review" : "assistant")),
+  cmd("", "Agent control (MCP)", () => studio().setDialog("agents")),
+  ...workspaceNames.map(([id, label]) => cmd("", label + " workspace", () => studio().setWorkspace(id))),
+  cmd("", "Getting started", () => studio().setDialog("guide")),
   cmd("?", "Keyboard shortcuts", () => studio().setDialog("shortcuts")),
   ...tools.map(([id, label, , shortcut]) => cmd(shortcut, label + " tool", () => studio().setTool(id))),
 ];
@@ -140,6 +154,11 @@ export function attachStudioShortcuts() {
       (e.shiftKey && !["?", "+"].includes(key) ? "Shift " : "") +
       key;
     if (keys === "Ctrl Y") keys = "Ctrl Shift Z";
+    // With a multicam clip under the playhead, the number keys are its cameras.
+    if (/^[1-9]$/.test(keys) && cutTo(Number(keys) - 1)) {
+      e.preventDefault();
+      return;
+    }
     const item = commands.find((i) => i.keys === keys);
     if (!item) return;
     e.preventDefault();

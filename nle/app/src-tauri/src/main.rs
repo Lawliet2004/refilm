@@ -1,9 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bridge;
+mod host;
 mod planner;
 
-use refilm_core::{Command, CommandOrigin, HistoryEntry, Project, ProjectStore, TimeUs};
+use refilm_core::{Command, CommandOrigin, HistoryEntry, Plugin, Project, ProjectStore, TimeUs};
 use refilm_engine::{
     available_hw_decoders, available_video_encoders, enumerate_audio_devices,
     enumerate_gpu_adapters, export_mlt_file, generate_proxy, probe_media, recommended_h264_encoder,
@@ -227,6 +228,16 @@ fn dispatch_command(state: State<'_, AppState>, command: Command) -> Result<Proj
         state.playback.sync_project(&snap);
     }
     Ok(snap)
+}
+
+/// Selection changes on every click. Skip the full project round trip.
+#[tauri::command]
+fn select_clips(state: State<'_, AppState>, clip_ids: Vec<String>) -> Result<(), String> {
+    let mut guard = state.session.store.lock().map_err(|e| e.to_string())?;
+    guard
+        .dispatch(Command::SetSelection { clip_ids }, CommandOrigin::Gui)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -598,6 +609,144 @@ fn export_shotcut_mlt(state: State<'_, AppState>, output_path: String) -> Result
     export_mlt_file(&project, &output_path).map_err(|e| e.to_string())
 }
 
+/// Small grey pictures of a stretch of video, one byte per pixel, for tracking.
+#[tauri::command]
+async fn sample_luma(
+    state: State<'_, AppState>,
+    asset_id: String,
+    start_us: TimeUs,
+    duration_us: TimeUs,
+    fps: f64,
+    width: u32,
+    height: u32,
+) -> Result<Response, String> {
+    if !(1.0..=60.0).contains(&fps)
+        || !(16..=640).contains(&width)
+        || !(16..=640).contains(&height)
+        || !(0..=30_000_000).contains(&duration_us)
+    {
+        return Err("Invalid tracking range".into());
+    }
+    let path = asset_path(&state, &asset_id)?;
+    let filter = format!("fps={fps},scale={width}:{height}:flags=area,format=gray");
+    let args = [
+        "-ss".into(),
+        format!("{:.6}", start_us.max(0) as f64 / 1e6),
+        "-i".into(),
+        path,
+        "-t".into(),
+        format!("{:.6}", duration_us as f64 / 1e6),
+        "-an".into(),
+        "-vf".into(),
+        filter,
+        "-f".into(),
+        "rawvideo".into(),
+        "pipe:1".into(),
+    ];
+    ffmpeg_bytes(args.into()).await
+}
+
+/// Loudness over time as 32-bit floats, 200 a second, for lining up cameras.
+#[tauri::command]
+async fn sound_envelope(state: State<'_, AppState>, asset_id: String) -> Result<Response, String> {
+    let path = asset_path(&state, &asset_id)?;
+    // Rectify, then average each 5 ms by resampling.
+    let filter = "aformat=channel_layouts=mono,aresample=8000,aeval=abs(val(0)):c=same,lowpass=f=80,aresample=200:osf=flt";
+    let args = ["-i", &path, "-vn", "-af", filter, "-f", "f32le", "pipe:1"];
+    ffmpeg_bytes(args.map(str::to_owned).into()).await
+}
+
+fn asset_path(state: &State<'_, AppState>, asset_id: &str) -> Result<String, String> {
+    let guard = state.session.store.lock().map_err(|e| e.to_string())?;
+    let asset = guard.project().find_asset(asset_id);
+    Ok(asset
+        .ok_or_else(|| format!("asset not found: {asset_id}"))?
+        .path
+        .clone())
+}
+
+async fn ffmpeg_bytes(args: Vec<String>) -> Result<Response, String> {
+    tokio::task::spawn_blocking(move || {
+        let out = toolchain()
+            .ffmpeg_command()
+            .args(["-v", "error", "-nostdin"])
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        Ok(Response::new(out.stdout))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// One camera's picture, for the multicam view.
+#[tauri::command]
+async fn angle_frame(
+    state: State<'_, AppState>,
+    asset_id: String,
+    time_us: TimeUs,
+    width: u32,
+    height: u32,
+) -> Result<Response, String> {
+    let (asset, proxies) = {
+        let guard = state.session.store.lock().map_err(|e| e.to_string())?;
+        let project = guard.project();
+        let asset = project.find_asset(&asset_id).cloned();
+        (
+            asset.ok_or_else(|| format!("asset not found: {asset_id}"))?,
+            project.use_proxies,
+        )
+    };
+    let comp = state.session.compositor.clone();
+    let (w, h) = (width.clamp(32, 640), height.clamp(32, 640));
+    tokio::task::spawn_blocking(move || {
+        let frame = comp
+            .render_source_frame(&asset, time_us, w, h, proxies)
+            .and_then(|f| Compositor::encode_png(&f))
+            .map_err(|e| e.to_string())?;
+        Ok(Response::new(frame))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Compile a plugin and report what is wrong with it.
+#[tauri::command]
+async fn check_plugin(state: State<'_, AppState>, plugin: Plugin) -> Result<(), String> {
+    let comp = state.session.compositor.clone();
+    tokio::task::spawn_blocking(move || comp.check_plugin(&plugin))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Save the picture at one moment as a full-size PNG.
+#[tauri::command]
+async fn export_frame(
+    state: State<'_, AppState>,
+    path: String,
+    time_us: TimeUs,
+) -> Result<(), String> {
+    let project = {
+        let guard = state.session.store.lock().map_err(|e| e.to_string())?;
+        guard.project().clone()
+    };
+    let comp = state.session.compositor.clone();
+    tokio::task::spawn_blocking(move || {
+        let (w, h) = (project.settings.width, project.settings.height);
+        let frame = comp
+            .render_final_frame(&project, time_us, w, h)
+            .map_err(|e| e.to_string())?;
+        let png = Compositor::encode_png(&frame).map_err(|e| e.to_string())?;
+        std::fs::write(&path, png).map_err(|e| format!("{path}: {e}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn main() {
     tracing_subscriber::fmt::init();
 
@@ -637,13 +786,21 @@ fn main() {
             let render_queue = Arc::new(RenderQueue::new(Some(on_export_progress)));
 
             let review_handle = app.handle().clone();
+            let call_handle = app.handle().clone();
             let session = Arc::new(
-                LiveSession::new(store, compositor, Some(on_change)).with_review_callback(
-                    move || {
+                LiveSession::new(store, compositor, Some(on_change))
+                    .with_review_callback(move || {
                         let _ = review_handle.emit("assistant-updated", ());
-                    },
-                ),
+                    })
+                    .with_call_callback(move |call| {
+                        let _ = call_handle.emit("agent-call", call);
+                    }),
             );
+            session.set_host(Arc::new(host::DesktopHost {
+                app: app.handle().clone(),
+                playback: Arc::clone(&playback),
+                render_queue: Arc::clone(&render_queue),
+            }));
             let ipc_session = Arc::clone(&session);
             let sock = default_socket_path();
 
@@ -666,6 +823,8 @@ fn main() {
             bridge::replace_project,
             bridge::read_project_file,
             bridge::get_assistant,
+            bridge::get_agent_tools,
+            select_clips,
             bridge::set_automatic,
             bridge::submit_edit,
             bridge::save_captions,
@@ -698,6 +857,11 @@ fn main() {
             enqueue_export_job,
             cancel_export_job,
             export_shotcut_mlt,
+            export_frame,
+            sample_luma,
+            sound_envelope,
+            angle_frame,
+            check_plugin,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ReFilm Studio");

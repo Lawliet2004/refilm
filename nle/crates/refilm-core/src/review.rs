@@ -8,6 +8,15 @@ use serde_json::{json, Value};
 pub struct ReviewState {
     pub automatic: bool,
     pub pending: Option<Proposal>,
+    /// How the most recent proposal ended, so the agent that sent it can move on.
+    pub last_outcome: Option<ReviewOutcome>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ReviewOutcome {
+    pub id: String,
+    pub accepted: bool,
+    pub revision: u64,
 }
 
 #[derive(Serialize)]
@@ -124,6 +133,11 @@ impl ProjectStore {
                 format!("{} · {}", draft.client, draft.summary),
             );
         }
+        self.review.last_outcome = Some(ReviewOutcome {
+            id: id.to_owned(),
+            accepted: accept,
+            revision: self.project().revision,
+        });
         Ok(())
     }
 }

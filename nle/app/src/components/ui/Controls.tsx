@@ -1,7 +1,8 @@
+import * as Context from "@radix-ui/react-context-menu";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Dropdown from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronDown, X, type LucideIcon } from "lucide-react";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { clamp } from "../../engine/demoProject";
 import { Tooltip } from "./Tooltip";
 
@@ -10,10 +11,57 @@ export type MenuItem = {
   icon?: LucideIcon;
   run: () => void;
   hint?: string;
+  /** A plain explanation under the label. */
+  note?: string;
   active?: boolean;
   disabled?: boolean;
   danger?: boolean;
 } | null;
+export function MenuRow({ item }: { item: NonNullable<MenuItem> }) {
+  return (
+    <>
+      {item.icon ? <item.icon size={15} /> : <i className="menu-gap" />}
+      <span>
+        {item.label}
+        {item.note && <small>{item.note}</small>}
+      </span>
+      {item.hint && <kbd>{item.hint}</kbd>}
+      {item.active && <Check className="accent" size={14} />}
+    </>
+  );
+}
+export function DropdownItems({ items }: { items: MenuItem[] }) {
+  return items.map((item, i) =>
+    item ? (
+      <Dropdown.Item
+        key={item.label}
+        disabled={item.disabled}
+        className={"rf-menu-item" + (item.danger ? " is-danger" : "")}
+        onSelect={item.run}
+      >
+        <MenuRow item={item} />
+      </Dropdown.Item>
+    ) : (
+      <Dropdown.Separator key={i} className="rf-menu-sep" />
+    ),
+  );
+}
+export function ContextItems({ items }: { items: MenuItem[] }) {
+  return items.map((item, i) =>
+    item ? (
+      <Context.Item
+        key={item.label}
+        disabled={item.disabled}
+        className={"rf-menu-item" + (item.danger ? " is-danger" : "")}
+        onSelect={item.run}
+      >
+        <MenuRow item={item} />
+      </Context.Item>
+    ) : (
+      <Context.Separator key={i} className="rf-menu-sep" />
+    ),
+  );
+}
 export function Menu({
   label,
   children,
@@ -40,23 +88,7 @@ export function Menu({
           collisionPadding={8}
           onCloseAutoFocus={(e) => e.preventDefault()}
         >
-          {items.map((item, i) =>
-            item ? (
-              <Dropdown.Item
-                key={item.label}
-                disabled={item.disabled}
-                className={"rf-menu-item" + (item.danger ? " is-danger" : "")}
-                onSelect={item.run}
-              >
-                {item.icon && <item.icon size={16} />}
-                <span>{item.label}</span>
-                {item.hint && <kbd>{item.hint}</kbd>}
-                {item.active && <Check className="accent" size={15} />}
-              </Dropdown.Item>
-            ) : (
-              <Dropdown.Separator key={i} className="rf-menu-sep" />
-            ),
-          )}
+          <DropdownItems items={items} />
         </Dropdown.Content>
       </Dropdown.Portal>
     </Dropdown.Root>
@@ -143,6 +175,7 @@ export function Numeric({
   unit,
   prefix,
   onChange,
+  onScrub,
 }: {
   label: string;
   value: number;
@@ -152,13 +185,42 @@ export function Numeric({
   unit?: string;
   prefix?: string;
   onChange: (n: number) => void;
+  onScrub?: (n: number) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  function scrub(e: React.PointerEvent) {
+    const input = field.current;
+    if (e.button || !input || input.disabled || document.activeElement === input) return;
+    e.preventDefault();
+    let next = value,
+      moved = false;
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - e.clientX;
+      if (!moved && Math.abs(dx) < 3) return;
+      moved = true;
+      next = clamp(value + Math.round(dx / 2) * step * (ev.shiftKey ? 10 : 1), min, max);
+      setDraft(String(+next.toFixed(2)));
+      onScrub?.(next);
+    };
+    const stop = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      setDraft(null);
+      if (!moved) input.focus();
+      else onChange(ev.type === "pointercancel" ? value : next);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+  }
   const formatted = String(+value.toFixed(step < 0.1 ? 2 : step < 1 ? 1 : 0));
   return (
-    <label className="numeric" title={label}>
+    <label className="numeric" title={label + " · Drag or type"} onPointerDown={scrub}>
       {prefix && <span>{prefix}</span>}
       <input
+        ref={field}
         type="text"
         inputMode="decimal"
         aria-label={label}

@@ -295,9 +295,9 @@ describe("track management, clip rename, and desktop bindings", () => {
 
     // Guard: cannot delete the last remaining track
     const singleTrack = { ...removed, tracks: [removed.tracks[0]] };
-    expect(applyLocalCommand(singleTrack, { type: "remove_track", track_id: singleTrack.tracks[0].id }, []).ok).toBe(
-      false,
-    );
+    expect(
+      applyLocalCommand(singleTrack, { type: "remove_track", track_id: singleTrack.tracks[0].id }, []).ok,
+    ).toBe(false);
   });
 
   it("supports renaming clips and translating combined update_track payloads to Rust", () => {

@@ -16,14 +16,14 @@
   flex-direction: column;
   width: min(465px, 96vw);
   max-height: min(88vh, 900px);
-  border-radius: 10px;
+  border-radius: 6px;
   outline: none;
   background: var(--panel);
   border: 1px solid var(--border);
   box-shadow: var(--shadow);
   overflow: hidden;
   animation: modal-in 0.18s var(--curve);
-  --dialog-pad: 22px;
+  --dialog-pad: 18px;
 }
 .rf-modal--wide {
   width: min(610px, 96vw);
@@ -34,16 +34,16 @@
   align-items: center;
   flex: none;
   gap: 10px;
-  padding: 14px var(--dialog-pad);
+  padding: 9px var(--dialog-pad);
 }
 .rf-modal-head {
-  border-bottom: 1px solid var(--stroke);
+  border-bottom: 1px solid var(--line);
   padding-right: 14px;
 }
 .rf-modal-title {
   flex: 1;
-  font-size: 16px;
-  letter-spacing: -0.022em;
+  font-size: 14px;
+  letter-spacing: -0.015em;
   font-weight: 600;
 }
 .rf-modal-title-group {
@@ -64,15 +64,15 @@
   margin-top: 4px;
 }
 .rf-modal-foot {
-  border-top: 1px solid var(--stroke);
+  border-top: 1px solid var(--line);
   justify-content: flex-end;
-  min-height: 66px;
+  min-height: 48px;
 }
 .rf-modal :is(select, input, textarea, .select-wrap select) {
   font-size: 13px;
 }
 .rf-modal :is(input.field-input, .select-wrap select) {
-  height: 36px;
+  height: 30px;
 }
 .rf-modal textarea {
   width: 100%;
@@ -237,7 +237,7 @@
   margin: 4px 0;
 }
 .jobs {
-  border-top: 1px solid var(--stroke);
+  border-top: 1px solid var(--line);
   padding-top: 12px;
   display: flex;
   flex-direction: column;
@@ -283,7 +283,7 @@ progress::-webkit-progress-value {
   align-items: center;
   margin-top: calc(-1 * var(--dialog-pad));
   margin-bottom: 19px;
-  border-bottom: 1px solid var(--stroke);
+  border-bottom: 1px solid var(--line);
   overflow: auto;
   scrollbar-width: none;
 }
@@ -350,7 +350,7 @@ progress::-webkit-progress-value {
   margin-left: auto;
 }
 .mode-row {
-  border-top: 1px solid var(--stroke);
+  border-top: 1px solid var(--line);
   padding-top: 15px;
 }
 .mode-row p {
@@ -395,7 +395,7 @@ progress::-webkit-progress-value {
   align-items: baseline;
   gap: 14px;
   padding: 9px 0;
-  border-top: 1px solid var(--stroke);
+  border-top: 1px solid var(--line);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
@@ -420,15 +420,15 @@ progress::-webkit-progress-value {
   max-width: calc(100vw - 18px);
   left: 50%;
   transform: translateX(-50%);
-  bottom: 15px;
+  bottom: 32px;
   display: flex;
   align-items: center;
   gap: 6px;
   box-shadow: var(--shadow);
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 8px 10px;
+  border-radius: 6px;
+  padding: 6px 8px;
   color: var(--accent);
   white-space: nowrap;
 }
@@ -460,8 +460,8 @@ progress::-webkit-progress-value {
 .rf-toast-stack {
   z-index: 500;
   position: fixed;
-  bottom: 18px;
-  right: 16px;
+  bottom: 32px;
+  right: 12px;
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -474,7 +474,7 @@ progress::-webkit-progress-value {
   gap: 9px;
   pointer-events: auto;
   min-height: 48px;
-  border-radius: 10px;
+  border-radius: 4px;
   padding: 10px 10px 10px 14px;
   background: var(--raised);
   border: 1px solid var(--border);
@@ -591,5 +591,117 @@ progress::-webkit-progress-value {
   from {
     opacity: 0;
     transform: translateY(9px);
+  }
+}
+.agent-log {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-height: 190px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.agent-log li {
+  padding-right: 8px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 25px;
+  font-size: 12px;
+}
+.agent-log li > svg {
+  color: var(--muted);
+}
+.agent-log li > svg.warning {
+  color: var(--status-warn);
+}
+.agent-log span {
+  flex: 1;
+}
+.agent-tools summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.agent-tools section {
+  margin-top: 12px;
+}
+.agent-tools dl {
+  margin: 4px 0 0;
+}
+.agent-tools dl > div {
+  display: flex;
+  gap: 12px;
+  padding: 3px 0;
+}
+.agent-tools dt {
+  flex: 0 0 180px;
+  font: 11px/1.6 var(--mono);
+  color: var(--sub);
+}
+.agent-tools dd {
+  margin: 0;
+  color: var(--muted);
+}
+
+.rf-menu-item small,
+.rf-tooltip small {
+  display: block;
+  max-width: 230px;
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  white-space: normal;
+}
+.rf-menu-item:has(small) {
+  height: auto;
+  padding-block: 5px;
+}
+.guide {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+  display: flex;
+  flex-direction: column;
+}
+.guide li {
+  counter-increment: step;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+}
+.guide li:before {
+  content: counter(step);
+  flex: 0 0 22px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--accent);
+  text-align: center;
+}
+.guide li > div {
+  flex: 1;
+}
+.guide p,
+.guide-foot {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--sub);
+}
+.guide .secondary {
+  flex: 0 0 124px;
+}
+.guide-foot {
+  padding-top: 12px;
+}
+@media (max-width: 560px) {
+  .guide li {
+    flex-wrap: wrap;
+  }
+  .guide .secondary {
+    margin-left: 34px;
   }
 }

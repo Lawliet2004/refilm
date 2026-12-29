@@ -44,3 +44,5 @@ export const LocalSave = mark(
   "M20 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0Z",
   "m8 12 2.5 2.5L15.5 9",
 );
+export const MarkIn = mark("MarkIn", "M14 4h-3v6l-3 2 3 2v6h3");
+export const MarkOut = mark("MarkOut", "M10 4h3v6l3 2-3 2v6h-3");

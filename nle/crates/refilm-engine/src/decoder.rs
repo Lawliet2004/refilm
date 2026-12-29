@@ -197,6 +197,9 @@ struct StreamWorker {
 const READ_AHEAD_CAPACITY: usize = 18;
 const MAX_SEQUENTIAL_SKIP: i64 = 30;
 const MAX_ACTIVE_WORKERS: usize = 8;
+/// Playing backwards decodes a short run ahead of the playhead at once, since
+/// video can only be decoded forwards.
+const BACKWARD_RUN: i64 = 16;
 
 impl StreamWorker {
     fn spawn(
@@ -582,7 +585,7 @@ impl FrameDecoder {
             30.0
         };
         let (dec_w, dec_h, needs_scale) = compute_decode_dims(src_w, src_h, max_w, max_h);
-        let frame_idx = ((source_us.max(0) as f64 / 1_000_000.0) * safe_fps).round() as i64;
+        let frame_idx = ((source_us.max(0) as f64 / 1_000_000.0) * safe_fps + 0.01).floor() as i64;
 
         let key = FrameKey {
             path: path.to_string(),
@@ -636,16 +639,15 @@ impl FrameDecoder {
             && frame_idx <= worker.next_expected_idx + MAX_SEQUENTIAL_SKIP;
 
         if !can_stream {
+            let back = worker.next_expected_idx - frame_idx;
+            let first = if (1..=BACKWARD_RUN * 2).contains(&back) {
+                (frame_idx + 1 - BACKWARD_RUN).max(0)
+            } else {
+                frame_idx
+            };
             worker.shutdown();
-            *worker = StreamWorker::spawn(
-                path,
-                frame_idx,
-                safe_fps,
-                dec_w,
-                dec_h,
-                needs_scale,
-                hwaccel,
-            )?;
+            *worker =
+                StreamWorker::spawn(path, first, safe_fps, dec_w, dec_h, needs_scale, hwaccel)?;
             self.seeks.fetch_add(1, Ordering::Relaxed);
         } else {
             self.sequential_hits.fetch_add(1, Ordering::Relaxed);

@@ -8,9 +8,11 @@ pub mod lut;
 pub mod media_cache;
 pub mod mlt_export;
 pub mod playback;
+mod plugins;
 pub mod probe;
 pub mod render_queue;
 pub mod scopes;
+mod software;
 pub mod text_render;
 pub mod toolchain;
 

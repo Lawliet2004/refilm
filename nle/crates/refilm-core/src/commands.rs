@@ -1,10 +1,19 @@
 use crate::model::{
-    AudioProps, BlendMode, ClipTransition, ColorGrade, CropProps, Easing, Effect, MediaAsset,
-    ProjectSettings, TextStyle, TrackEq, TrackKind, TranscriptSegment, Transform,
+    Angle, AudioProps, BlendMode, Clip, ClipTransition, ColorGrade, CropProps, Easing, Effect,
+    Keyframe, Mask, MediaAsset, Plugin, ProjectSettings, TextStyle, TrackEq, TrackKind,
+    TranscriptSegment, Transform,
 };
 use crate::time::TimeUs;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct RampPoint {
+    /// Place along the clip, 0.0 at its start and 1.0 at its end.
+    pub at: f64,
+    /// Multiplies the clip's speed.
+    pub speed: f64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,6 +73,12 @@ pub enum Command {
         text_style: Option<TextStyle>,
         audio: Option<AudioProps>,
     },
+    /// Place a copied clip with everything that was set on it.
+    PasteClip {
+        track_id: String,
+        timeline_start_us: TimeUs,
+        clip: Box<Clip>,
+    },
     RemoveClip {
         clip_id: String,
         #[serde(default)]
@@ -87,9 +102,57 @@ pub enum Command {
         clip_id: String,
         at_timeline_us: TimeUs,
     },
+    /// Hold the picture at a moment inside the clip, pushing the rest later.
+    FreezeFrame {
+        clip_id: String,
+        at_timeline_us: TimeUs,
+        duration_us: TimeUs,
+    },
     SetClipSpeed {
         clip_id: String,
         speed: f64,
+    },
+    SetClipReverse {
+        clip_id: String,
+        reverse: bool,
+    },
+    /// Vary the speed along the clip. The same media still plays, so the
+    /// duration follows. An empty list returns to one speed.
+    SetSpeedRamp {
+        clip_id: String,
+        points: Vec<RampPoint>,
+    },
+    /// Replace the whole animation of one property. An empty list removes it.
+    SetKeyframes {
+        clip_id: String,
+        property: String,
+        keyframes: Vec<Keyframe>,
+    },
+    SetClipMask {
+        clip_id: String,
+        mask: Option<Mask>,
+    },
+    /// Group recordings of the same moment and place them on the timeline.
+    CreateMulticam {
+        name: String,
+        angles: Vec<Angle>,
+        track_id: String,
+        audio_track_id: Option<String>,
+        /// The recording to take the sound from.
+        audio_asset_id: Option<String>,
+        timeline_start_us: TimeUs,
+    },
+    /// Show another camera, from a time inside the clip or for the whole clip.
+    SwitchAngle {
+        clip_id: String,
+        asset_id: String,
+        at_timeline_us: Option<TimeUs>,
+    },
+    InstallPlugin {
+        plugin: Plugin,
+    },
+    RemovePlugin {
+        plugin_id: String,
     },
     UpdateTransform {
         clip_id: String,
@@ -272,6 +335,26 @@ impl Command {
             Command::AddClip {
                 asset_id, track_id, ..
             } => format!("Add clip ({asset_id}) to {track_id}"),
+            Command::PasteClip { clip, .. } => format!("Paste {}", clip.name),
+            Command::SetClipReverse { reverse, .. } => (if *reverse {
+                "Reverse clip"
+            } else {
+                "Play forwards"
+            })
+            .into(),
+            Command::SetSpeedRamp { points, .. } if points.is_empty() => "Remove speed ramp".into(),
+            Command::SetSpeedRamp { .. } => "Speed ramp".into(),
+            Command::SetKeyframes { property, .. } => format!("Animate {property}"),
+            Command::SetClipMask { mask, .. } => (if mask.is_some() {
+                "Edit mask"
+            } else {
+                "Remove mask"
+            })
+            .into(),
+            Command::CreateMulticam { name, .. } => format!("Create {name}"),
+            Command::SwitchAngle { .. } => "Switch camera".into(),
+            Command::InstallPlugin { plugin } => format!("Add plugin {}", plugin.name),
+            Command::RemovePlugin { .. } => "Remove plugin".into(),
             Command::RemoveClip { clip_id, ripple } => {
                 if *ripple {
                     format!("Ripple delete clip {clip_id}")
@@ -290,6 +373,7 @@ impl Command {
                 }
             }
             Command::SplitClip { clip_id, .. } => format!("Split clip {clip_id}"),
+            Command::FreezeFrame { clip_id, .. } => format!("Freeze frame in {clip_id}"),
             Command::SetClipSpeed { clip_id, speed } => {
                 format!("Set speed of {clip_id} to {speed:.2}x")
             }

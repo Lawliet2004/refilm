@@ -1,5 +1,6 @@
 use super::{AppState, Command, Project, ProjectStore, State, TimeUs};
 use crate::planner;
+use refilm_core::{MAX_RAMP, MIN_RAMP};
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
@@ -62,6 +63,10 @@ fn localize(project: &mut Project, dir: Option<PathBuf>) -> Result<(), String> {
                 || c.timeline_start_us.checked_add(c.duration_us).is_none()
                 || c.speed <= 0.0
                 || !c.speed.is_finite()
+                || c.ramp().is_some_and(|keys| {
+                    keys.iter()
+                        .any(|k| !(MIN_RAMP..=MAX_RAMP).contains(&f64::from(k.value)))
+                })
         }) {
             return Err(format!("Invalid clip timing on {}", t.name));
         }
@@ -170,12 +175,17 @@ pub(super) fn get_assistant(state: State<'_, AppState>) -> Result<Value, String>
         .lock()
         .map_err(|e| e.to_string())?
         .clone());
+    info["calls"] = json!(state.session.recent_calls());
     info["mcp_path"] = json!(mcp_path());
     info["codex"] = json!(planner::binary("codex").is_some());
     info["t3"] = json!(planner::binary("t3").is_some() && workspace().is_dir());
     info["t3_choices"] = json!(planner::choices());
     info["generation"] = json!(std::env::var_os("GEMINI_API_KEY").is_some_and(|v| !v.is_empty()));
     Ok(info)
+}
+#[tauri::command]
+pub(super) fn get_agent_tools() -> Vec<Value> {
+    refilm_ipc::tool_definitions()
 }
 #[tauri::command]
 pub(super) fn set_automatic(state: State<'_, AppState>, automatic: bool) -> Result<(), String> {

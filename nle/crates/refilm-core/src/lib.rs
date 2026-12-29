@@ -1,8 +1,10 @@
+mod catalog;
 pub mod commands;
 pub mod engine;
 pub mod model;
 mod review;
-pub use review::{Proposal, ReviewState};
+pub use catalog::{edit_catalog, EditSpec, RESERVED_COMMANDS};
+pub use review::{Proposal, ReviewOutcome, ReviewState};
 pub mod time;
 
 pub use commands::{

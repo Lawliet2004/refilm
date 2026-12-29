@@ -238,7 +238,7 @@ Without `remotion/node_modules`, the Python tool `remotion_render_overlay` autom
 
 ReFilm ships with ready-to-use MCP configuration files for both backends (full setup instructions in [docs/mcp-setup.md](docs/mcp-setup.md)):
 
-### Python Agentic Pipeline (`.mcp.json`)
+### Python Agentic Pipeline and Studio (`.mcp.json`)
 
 ```json
 {
@@ -253,6 +253,10 @@ ReFilm ships with ready-to-use MCP configuration files for both backends (full s
     "refilm-http": {
       "type": "http",
       "url": "http://127.0.0.1:8787/mcp"
+    },
+    "refilm-studio": {
+      "command": "./nle/studio",
+      "args": ["--mcp"]
     }
   }
 }
@@ -272,7 +276,7 @@ ReFilm ships with ready-to-use MCP configuration files for both backends (full s
 }
 ```
 
-Open **AI Assist → Connect apps** in the running desktop editor for the absolute command and configuration for each app. The native stdio bridge uses `/tmp/refilm.sock` by default. Set `REFILM_IPC_SOCKET` for both programs to use a different local socket.
+Open **Window → Agent control (MCP)** in the running desktop editor for the absolute command and configuration for each app. The native stdio bridge uses `/tmp/refilm.sock` by default. Set `REFILM_IPC_SOCKET` for both programs to use a different local socket.
 
 By default, connected edits wait for review. An approved batch can be undone with **Ctrl Z**. Only the editor can enable **Automatic edits**. See the [native editing workflow](nle/antigravity/SKILL.md).
 
@@ -294,15 +298,24 @@ By default, connected edits wait for review. An approved batch can be undone wit
 
 ### Native ReFilm Studio (`nle/crates/refilm-mcp`)
 
-| Tool | Purpose |
-| :--- | :--- |
-| `get_timeline_state` | Read a compact page, check a revision or request specific clips, transcript rows or the full project |
-| `capture_viewport` | Inspect a composited PNG at a timecode or the current playhead |
-| `import_media` | Propose importing a local file and optionally inserting it on a track |
-| `dispatch_edit` | Submit a command or batch against the current project ID and revision |
-| `create_checkpoint` / `restore_checkpoint` | Save a named snapshot. Restoring requires automatic mode |
-| `undo` / `redo` | Move through shared edit history in automatic mode |
-| `export_video` | Write a new MP4 in automatic mode |
+| Group | Tool | Purpose |
+| :--- | :--- | :--- |
+| **Look** | `get_timeline_state` | Read a compact page, check a revision, or request specific clips, transcript rows or the full project |
+| | `capture_viewport` | See one composited frame at a timecode or the playhead |
+| | `capture_contact_sheet` | See the whole cut, or a range, in one image |
+| | `measure_frame` | Read exposure, color balance and clipping as numbers |
+| | `get_history` | Read the edit history and who made each edit |
+| **Show** | `playback` | Play, pause, seek, step, shuttle or loop the open editor |
+| | `set_view` | Switch workspace, select clips, open a source or fit the timeline |
+| **Edit** | `dispatch_edit` | Submit a command or batch against the current project ID and revision |
+| | `set_clip_properties` | Change only the named framing, color, audio or speed values on one or more clips |
+| | `describe_edits` | Look up edit commands with a working example of each |
+| | `import_media` | Import a local file and optionally place it on a track |
+| | `wait_for_review` | Wait for the person to approve or dismiss a proposed edit |
+| **Protect** | `create_checkpoint` / `restore_checkpoint` | Save a named snapshot. Restoring requires automatic mode |
+| | `undo` / `redo` | Move through the shared edit history in automatic mode |
+| **Deliver** | `export_video` | Queue a new MP4 in automatic mode |
+| | `export_status` | Follow or cancel exports |
 
 ---
 

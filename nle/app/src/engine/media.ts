@@ -13,7 +13,7 @@ function library() {
     request.onerror = () => reject(request.error);
   }));
 }
-async function stored(key: string, value?: File) {
+export async function stored(key: string, value?: File) {
   const db = await library();
   return new Promise<File | undefined>((resolve, reject) => {
     const tx = db.transaction("files", value ? "readwrite" : "readonly");
@@ -279,7 +279,8 @@ export function validateProject(value: unknown): Project {
             !validNumber(c.duration_us) ||
             !validNumber(c.timeline_start_us) ||
             !validNumber(c.source_in_us) ||
-            !(c.speed > 0),
+            !(c.speed > 0) ||
+            c.keyframes.speed?.some((k) => !(k.value >= 0.05 && k.value <= 16)),
         ),
     )
   ) {

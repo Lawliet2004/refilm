@@ -16,6 +16,7 @@ import {
 } from "../engine/media";
 import peaks from "../engine/peaks.json";
 import { archive } from "../engine/recent";
+import { share } from "../engine/share";
 import type {
   ActivityEntry,
   AudioLevels,
@@ -37,18 +38,56 @@ import type {
 } from "../types";
 
 export type Edit = Record<string, unknown>;
-export type LibraryTab =
-  "Media" | "Audio" | "Text" | "Captions" | "Transitions" | "Effects" | "Filters" | "Mixer" | "Scopes";
+export type LibraryTab = "Media" | "Audio" | "Text" | "Captions" | "Transitions" | "Effects" | "Filters";
 export type InspectorTab = "Video" | "Audio" | "Speed" | "Color" | "Text";
+/** Panels that share the upper left group. */
+export type UpperPanel = "source" | "controls" | "mixer" | "scopes";
+export type Workspace = "editing" | "color" | "audio" | "effects" | "captions";
+export interface HeldSource {
+  assetId: string;
+  inUs: number | null;
+  outUs: number | null;
+  timeUs: number;
+}
+/** One MCP tool call, reported by the editor after it finishes. */
+export interface AgentCall {
+  client: string;
+  tool: string;
+  time_ms: number;
+  took_ms: number;
+  ok: boolean;
+}
+export interface AgentView {
+  workspace?: Workspace | null;
+  select_clip_ids?: string[] | null;
+  source_asset_id?: string | null;
+  fit_timeline?: boolean;
+}
+export interface QueuedExport {
+  job: {
+    id: string;
+    label: string;
+    preset: string;
+    output_path: string;
+    encoder: string;
+    status: ExportJob["status"];
+    percent: number;
+  };
+  resolution: string;
+  fps: number;
+}
 export type DialogName =
   | "new"
   | "export"
   | "assistant"
+  | "agents"
   | "history"
   | "shortcuts"
+  | "guide"
   | "settings"
   | "commands"
   | "sequence"
+  | "multicam"
   | "deleteMedia"
   | "marker"
   | "review"
@@ -67,6 +106,7 @@ export interface AssistantInfo {
   automatic: boolean;
   pending: PendingEdit | null;
   last_request?: { client: string; time_ms: number };
+  calls?: AgentCall[];
   mcp_path?: string;
   listening?: boolean;
   codex?: boolean;
@@ -88,7 +128,7 @@ export function findSelectedClip(project?: Project | null): Clip | null {
   }
   return null;
 }
-interface StudioState {
+export interface StudioState {
   project: Project | null;
   liveClip: Clip | null;
   engineInfo: EngineInfo | null;
@@ -120,9 +160,18 @@ interface StudioState {
   inspector: InspectorTab;
   dialog: DialogName;
   focusedPanel: "library" | "inspector" | null;
+  workspace: Workspace;
+  upper: UpperPanel;
+  /** Clip controls get their own column when the upper left group is busy. */
+  controlsDocked: boolean;
+  stats: { fps: number; dropped: number };
+  agentCalls: AgentCall[];
   inspectorOpen: boolean;
   libraryOpen: boolean;
+  /** The clip driving the Source monitor. Null while the sequence has the transport. */
   sourceAssetId: string | null;
+  /** The last source, kept with its range so it can be picked up again. */
+  heldSource: HeldSource | null;
   sourceInUs: number | null;
   sourceOutUs: number | null;
   sourceTimeUs: number;
@@ -185,6 +234,12 @@ interface StudioState {
   setMasterGain: (value: number) => Promise<void>;
   setTool: (tool: ToolId) => void;
   setTab: (tab: LibraryTab) => void;
+  setWorkspace: (workspace: Workspace) => void;
+  showPanel: (upper: UpperPanel) => void;
+  recordAgentCall: (call: AgentCall) => void;
+  applyAgentView: (view: AgentView) => void;
+  adoptExport: (queued: QueuedExport) => void;
+  yieldSource: () => void;
   setDialog: (name: DialogName) => void;
   setHardwareModalOpen: (open: boolean) => void;
   refreshHardwareDrivers: () => Promise<void>;
@@ -216,7 +271,26 @@ let animation = 0;
 let boot: Promise<void> | undefined;
 let saveTimer = 0;
 let queue = Promise.resolve();
+let latestSelection: string[] = [];
 const recoveryKey = "refilm.workspace.2";
+export const workspaces: Record<Workspace, Partial<StudioState>> = {
+  editing: { upper: "controls", controlsDocked: false, tab: "Media" },
+  color: { upper: "scopes", controlsDocked: true, tab: "Filters", inspector: "Color" },
+  audio: { upper: "mixer", controlsDocked: true, tab: "Audio", inspector: "Audio" },
+  effects: { upper: "controls", controlsDocked: false, tab: "Effects", inspector: "Video" },
+  captions: { upper: "controls", controlsDocked: false, tab: "Captions", inspector: "Text" },
+};
+/** Give the transport back to the sequence and remember where the source was. */
+const release = (s: StudioState) => ({
+  sourceAssetId: null,
+  sourceInUs: null,
+  sourceOutUs: null,
+  sourceTimeUs: 0,
+  sourcePlaying: false,
+  heldSource: s.sourceAssetId
+    ? { assetId: s.sourceAssetId, inUs: s.sourceInUs, outUs: s.sourceOutUs, timeUs: s.sourceTimeUs }
+    : s.heldSource,
+});
 const historyList = (snapshots: Snapshot[], current: number) =>
   snapshots.map((s, i) => ({
     index: i,
@@ -282,9 +356,15 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   inspector: "Video",
   dialog: null,
   focusedPanel: null,
+  workspace: "editing",
+  upper: "controls",
+  controlsDocked: false,
+  stats: { fps: 0, dropped: 0 },
+  agentCalls: [],
   inspectorOpen: true,
   libraryOpen: true,
   sourceAssetId: null,
+  heldSource: null,
   sourceInUs: null,
   sourceOutUs: null,
   sourceTimeUs: 0,
@@ -370,9 +450,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       tab: "Media",
       tool: "select",
       inspector: "Video",
+      upper: current.upper === "source" ? "controls" : current.upper,
       focusedPanel: null,
       dialog: null,
       sourceAssetId: null,
+      heldSource: null,
       sourcePlaying: false,
       waveforms: initialWaves,
       thumbnails: {},
@@ -393,9 +475,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     if (st.inspectingPreview && st.assistant.pending?.base_revision !== p.revision)
       set({ inspectingPreview: false, comparisonOrigin: null });
     const selectionOnly = st.project?.id === p.id && st.project.revision === p.revision;
-    if (st.sourceAssetId && !selectionOnly)
-      set({ sourceAssetId: null, sourceTimeUs: 0, sourcePlaying: false });
-    set({ project: p, playheadUs: st.playing ? st.playheadUs : p.playhead_us });
+    if (st.sourceAssetId && !selectionOnly) set(release(st));
+    set({
+      project: st.project?.id === p.id ? share(st.project, p) : p,
+      playheadUs: st.playing ? st.playheadUs : p.playhead_us,
+    });
     if (!selectionOnly) {
       remember(st.project?.id === p.id ? st.projectPath : null);
       get().prepareAssets();
@@ -412,7 +496,9 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         frameSeq: tick.frame_seq,
         levels: tick.levels,
       });
-    else
+    else {
+      const { stats } = get();
+      const fps = Math.round(tick.fps);
       set({
         playheadUs: tick.time_us,
         playing: tick.playing,
@@ -421,7 +507,12 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         loopEnabled: tick.loop_enabled,
         frameSeq: tick.frame_seq,
         levels: tick.levels,
+        stats:
+          stats.fps === fps && stats.dropped === tick.dropped_frames
+            ? stats
+            : { fps, dropped: tick.dropped_frames },
       });
+    }
   },
   applyIngestProgress: (ev) =>
     set((s) => ({ ingestEvents: { ...s.ingestEvents, [ev.asset_id + ev.stage]: ev } })),
@@ -448,12 +539,28 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           on_action: () => get().setDialog("review"),
         });
       }
-      set({ assistant });
+      set({ assistant, agentCalls: assistant.calls ?? get().agentCalls });
     }
   },
   select: async (ids) => {
     get().openInSource(null);
-    await get().dispatch({ type: "select_clips", clip_ids: ids });
+    const before = get().project;
+    const same = before?.selected_clip_ids;
+    if (same?.length === ids.length && ids.every((id, i) => id === same[i])) return;
+    if (desktop && before) {
+      // The engine only needs to hear about a selection. Drawing it can start now.
+      set({ project: { ...before, selected_clip_ids: ids } });
+      latestSelection = ids;
+      queue = queue
+        .then(() => invoke<void>("select_clips", { clipIds: ids }))
+        .then(() => {
+          // An edit that was already running returns with the older selection.
+          const p = get().project;
+          if (p && latestSelection === ids && p.selected_clip_ids !== ids)
+            set({ project: { ...p, selected_clip_ids: ids } });
+        })
+        .catch((e) => get().error("Could not select", e));
+    } else await get().dispatch({ type: "select_clips", clip_ids: ids });
     const p = get().project,
       clip = findSelectedClip(p);
     if (clip) {
@@ -487,11 +594,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           s.error("Could not edit", result.error?.message ?? result.summary);
           return null;
         }
-        const project = result.project;
         if (desktop) {
-          get().setProjectFromEvent(project);
-          return project;
+          get().setProjectFromEvent(result.project);
+          return get().project;
         }
+        const project = share(current, result.project);
         if (project.revision === current.revision) {
           set({ project });
           return project;
@@ -547,7 +654,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       undoIndex: index,
       playheadUs: project.playhead_us,
       history: historyList(s.snapshots, index),
-      sourceAssetId: null,
+      ...release(s),
     });
     remember(s.projectPath);
     get().prepareAssets();
@@ -626,9 +733,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         dialog: null,
         fit: true,
         scrollX: 0,
-        sourceAssetId: null,
-        sourcePlaying: false,
-        sourceTimeUs: 0,
+        ...release(get()),
       });
       if (watch) s.openInSource(extra.id);
     } catch (e) {
@@ -684,8 +789,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       assistant: { ...get().assistant, pending: null },
       dialog: null,
       inspectingPreview: false,
-      sourceAssetId: null,
-      sourcePlaying: false,
+      ...release(get()),
     });
     if (accept)
       s.pushToast({
@@ -803,9 +907,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     const s = get(),
       p = s.project;
     if (!p) return;
-    const t = p.tracks.find((t) =>
-      opts.track ? t.id === opts.track : t.kind === (a.kind === "audio" ? "audio" : "video") && !t.locked,
-    );
+    const kind = a.kind === "audio" ? "audio" : "video";
+    const open = p.tracks.filter((t) => t.kind === kind && !t.locked);
+    const t = opts.track
+      ? p.tracks.find((t) => t.id === opts.track)
+      : (open.find((t) => t.targeted) ?? open[0]);
     if (
       !t ||
       t.kind === "subtitle" ||
@@ -839,12 +945,28 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
   openInSource: (sourceAssetId) => {
     const s = get();
+    if (sourceAssetId)
+      set({
+        upper: "source",
+        inspectorOpen: true,
+        focusedPanel: s.focusedPanel ? "inspector" : null,
+      });
     if (sourceAssetId === s.sourceAssetId) return;
     if (sourceAssetId && s.playing) void s.pause();
-    set({ sourceAssetId, sourceInUs: null, sourceOutUs: null, sourceTimeUs: 0, sourcePlaying: false });
+    const held = release(s);
+    const back = held.heldSource?.assetId === sourceAssetId ? held.heldSource : null;
+    set({
+      ...held,
+      sourceAssetId,
+      sourceInUs: back?.inUs ?? null,
+      sourceOutUs: back?.outUs ?? null,
+      sourceTimeUs: back?.timeUs ?? 0,
+    });
     if (desktop) {
       const change = sourceAssetId
-        ? invoke("monitor_source", { assetId: sourceAssetId })
+        ? invoke("monitor_source", { assetId: sourceAssetId }).then(() =>
+            back?.timeUs ? invoke("playback_seek", { timeUs: back.timeUs, previewOnly: true }) : undefined,
+          )
         : invoke("audition_edit", {
             id: s.inspectingPreview && s.compare === "after" ? (s.assistant.pending?.id ?? null) : null,
             timeUs: s.playheadUs,
@@ -1064,6 +1186,54 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   },
   setTool: (tool) => set({ tool }),
   setTab: (tab) => set({ tab, libraryOpen: true, focusedPanel: "library" }),
+  setWorkspace: (workspace) => {
+    get().openInSource(null);
+    set({ ...workspaces[workspace], workspace, libraryOpen: true, inspectorOpen: true, focusedPanel: null });
+  },
+  showPanel: (upper) => {
+    const s = get();
+    if (upper === "source" && s.heldSource) s.openInSource(s.heldSource.assetId);
+    else if (upper !== "source") s.openInSource(null);
+    set({ upper, inspectorOpen: true, focusedPanel: "inspector" });
+  },
+  recordAgentCall: (call) =>
+    set((s) => ({
+      agentCalls: [...s.agentCalls.slice(-59), call],
+      assistant: { ...s.assistant, last_request: { client: call.client, time_ms: call.time_ms } },
+    })),
+  applyAgentView: (view) => {
+    const s = get();
+    if (view.workspace) s.setWorkspace(view.workspace);
+    if (view.source_asset_id) s.openInSource(view.source_asset_id);
+    if (view.select_clip_ids)
+      // The engine already holds this selection. Mirror it here.
+      set((s) => ({
+        project: s.project && { ...s.project, selected_clip_ids: view.select_clip_ids! },
+      }));
+    if (view.fit_timeline) set({ fit: true, scrollX: 0 });
+  },
+  yieldSource: () => {
+    if (get().sourceAssetId) set(release(get()));
+  },
+  adoptExport: ({ job, resolution, fps }) => {
+    set((s) => {
+      const known = s.exportJobs.find((j) => j.id === job.id);
+      const entry: ExportJob = {
+        id: job.id,
+        preset: job.preset,
+        filename: job.label,
+        output_path: job.output_path,
+        resolution,
+        fps,
+        encoder: job.encoder,
+        est_size_mb: 0,
+        progress: known?.progress ?? Math.round(job.percent),
+        status: known?.status ?? job.status,
+      };
+      return { exportJobs: [entry, ...s.exportJobs.filter((j) => j.id !== job.id)] };
+    });
+    get().pushToast({ kind: "agent", title: "A connected app started an export", detail: job.output_path });
+  },
   setDialog: (dialog) => {
     if (dialog && (get().playing || get().sourcePlaying)) void get().pause();
     set({ dialog, sourcePlaying: false });
@@ -1143,25 +1313,32 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     if (isTauriRuntime()) await invoke("playback_set_master_gain", { gain });
   },
   applyExportProgress: (prog) => {
-    set((s) => {
-      const exists = s.exportJobs.some((j) => j.id === prog.job_id);
-      const nextJobs = exists
-        ? s.exportJobs.map((j) =>
-            j.id === prog.job_id
-              ? {
-                  ...j,
-                  progress: Math.round(prog.percent),
-                  status: prog.status,
-                  render_fps: prog.fps,
-                  eta_secs: prog.eta_secs,
-                  encoder: prog.encoder,
-                  error: prog.error,
-                }
-              : j,
-          )
-        : s.exportJobs;
-      return { exportJobs: nextJobs };
-    });
+    const update = {
+      progress: Math.round(prog.percent),
+      status: prog.status,
+      render_fps: prog.fps,
+      eta_secs: prog.eta_secs,
+      encoder: prog.encoder,
+      error: prog.error,
+    };
+    set((s) => ({
+      // A fast encoder can report before the queued job reaches this window.
+      exportJobs: s.exportJobs.some((j) => j.id === prog.job_id)
+        ? s.exportJobs.map((j) => (j.id === prog.job_id ? { ...j, ...update } : j))
+        : [
+            {
+              id: prog.job_id,
+              preset: "",
+              filename: prog.output_path.split(/[\\/]/).pop() ?? "Export",
+              output_path: prog.output_path,
+              resolution: "",
+              fps: 0,
+              est_size_mb: 0,
+              ...update,
+            },
+            ...s.exportJobs,
+          ],
+    }));
     if (prog.status === "done") {
       get().pushToast({
         kind: "success",
@@ -1244,7 +1421,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
           progress: Math.round(snap.percent),
           status: snap.status,
         };
-        set((s) => ({ exportJobs: [job, ...s.exportJobs] }));
+        set((s) => {
+          const known = s.exportJobs.find((j) => j.id === job.id);
+          const current = known ? { ...job, progress: known.progress, status: known.status } : job;
+          return { exportJobs: [current, ...s.exportJobs.filter((j) => j.id !== job.id)] };
+        });
         get().pushToast({
           kind: "info",
           title: `Export Queued (${snap.encoder})`,
@@ -1308,9 +1489,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   pushToast: (toast) => {
     const id = `toast-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
     set((s) => ({ toasts: [...s.toasts.slice(-3), { ...toast, id }] }));
+    // Problems need reading, and often a second look while fixing them.
+    const stay = toast.kind === "error" || toast.kind === "warn" ? 10_000 : 4200;
     window.setTimeout(() => {
       set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
-    }, 4200);
+    }, stay);
   },
 
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),

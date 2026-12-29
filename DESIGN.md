@@ -2,86 +2,86 @@
 name: ReFilm Studio
 description: A compact editing workspace that keeps footage, time and the current selection easy to read.
 colors:
-  primary: "#74adff"
-  on-primary: "#091627"
-  primary-hover: "#94c3ff"
-  accent: "#85b9ff"
-  tint: "#253a55"
-  mint: "#69cbb8"
-  error: "#ff9396"
+  primary: "#1473e6"
+  on-primary: "#fff"
+  primary-hover: "#2a86f3"
+  accent: "#58a6ff"
+  tint: "#1d3f66"
+  mint: "#5fd0a8"
+  error: "#ff8f8f"
   destructive: "#bd353f"
   destructive-hover: "#a42b35"
   status-warn: "#ffca7e"
-  base: "#101114"
-  panel: "#1b1d21"
-  raised: "#23262b"
-  input: "#292c32"
-  hover: "#30343b"
-  stroke: "#303339"
-  border: "#42464f"
-  text: "#f2f4f7"
-  sub: "#c2c6ce"
-  muted: "#9da4b0"
-  light-primary: "#87baff"
-  light-accent: "#145bb7"
-  light-tint: "#dceafa"
-  light-mint: "#198169"
+  base: "#0e0e0e"
+  panel: "#1e1e1e"
+  bar: "#262626"
+  focus: "#3d8fea"
+  playhead: "#4ba3ff"
+  raised: "#2b2b2b"
+  input: "#151515"
+  hover: "#383838"
+  stroke: "#111"
+  border: "#484848"
+  text: "#ededed"
+  sub: "#c4c4c4"
+  muted: "#9a9a9a"
+  light-primary: "#1268d3"
+  light-accent: "#0b57b0"
+  light-tint: "#cfe2fa"
+  light-mint: "#12694f"
   light-error: "#ad252d"
-  light-status-warn: "#8b530c"
-  light-base: "#dedfe4"
-  light-panel: "#f8f9fa"
+  light-status-warn: "#7d4a08"
+  light-base: "#b9b9b9"
+  light-panel: "#f0f0f0"
   light-raised: "#fff"
-  light-input: "#e9edf2"
-  light-hover: "#e1e1ea"
-  light-stroke: "#dddde4"
-  light-border: "#c4c4cc"
-  light-text: "#23232c"
-  light-sub: "#50505e"
-  light-muted: "#63636e"
-  video: "#3b506d"
-  title: "#53456f"
-  audio: "#194c45"
-  audio-text: "#cef8ec"
-  waveform: "#6bc7af"
-  audio-alt: "#25465f"
-  waveform-alt: "#82b9e1"
-  clip-selection: "#bcdcff"
+  light-input: "#fff"
+  light-hover: "#d2d2d2"
+  light-stroke: "#c4c4c4"
+  light-border: "#aaa"
+  light-text: "#1f1f1f"
+  light-sub: "#434343"
+  light-muted: "#5c5c5c"
+  video: "#4766a9"
+  title: "#80559c"
+  audio: "#22705c"
+  waveform: "#a5ecd2"
+  clip-selection: "#fff"
   duration: "#090b0ed9"
   white: "#fff"
 typography:
   headline:
     fontFamily: '"Inter Variable", Inter, system-ui, sans-serif'
-    fontSize: "16px"
+    fontSize: "14px"
     fontWeight: 600
     lineHeight: 1.4
-    letterSpacing: "-0.022em"
+    letterSpacing: "-0.015em"
   title:
     fontFamily: '"Inter Variable", Inter, system-ui, sans-serif'
-    fontSize: "14px"
-    fontWeight: 610
+    fontSize: "13px"
+    fontWeight: 590
     lineHeight: 1.4
-    letterSpacing: "-0.024em"
+    letterSpacing: "-0.01em"
   section:
     fontFamily: '"Inter Variable", Inter, system-ui, sans-serif'
-    fontSize: "13px"
-    fontWeight: 585
+    fontSize: "12px"
+    fontWeight: 570
     lineHeight: 1.4
     letterSpacing: "-0.006em"
   body:
     fontFamily: '"Inter Variable", Inter, system-ui, sans-serif'
-    fontSize: "13px"
+    fontSize: "12px"
     fontWeight: 450
     lineHeight: 1.4
     letterSpacing: "-0.006em"
   action:
     fontFamily: '"Inter Variable", Inter, system-ui, sans-serif'
-    fontSize: "13px"
+    fontSize: "12px"
     fontWeight: 560
     lineHeight: 1.1
     letterSpacing: "-0.006em"
   primary-action:
     fontFamily: '"Inter Variable", Inter, system-ui, sans-serif'
-    fontSize: "13px"
+    fontSize: "12px"
     fontWeight: 610
     lineHeight: 1.1
     letterSpacing: "-0.006em"
@@ -94,7 +94,7 @@ typography:
   clip-label:
     fontFamily: '"Inter Variable", Inter, system-ui, sans-serif'
     fontSize: "11px"
-    fontWeight: 515
+    fontWeight: 500
     lineHeight: 1.15
     letterSpacing: "-0.006em"
   time:
@@ -104,34 +104,28 @@ typography:
     letterSpacing: "-0.03em"
   ruler:
     fontFamily: '"JetBrains Mono Variable", "SFMono-Regular", monospace'
-    fontSize: "11px"
+    fontSize: "10.5px"
     fontWeight: 400
-    letterSpacing: "-0.035em"
+    letterSpacing: "-0.03em"
 rounded:
-  tag: "3px"
-  sm: "4px"
-  control: "5px"
-  md: "6px"
-  menu: "7px"
-  dialog: "10px"
+  tag: "2px"
+  control: "3px"
+  menu: "4px"
+  dialog: "6px"
   pill: "999px"
 spacing:
-  sp-1: "4px"
-  gap: "5px"
+  gap: "4px"
   sp-2: "8px"
-  sp-3: "12px"
-  pad: "15px"
-  sp-4: "16px"
-  sp-5: "20px"
-  dialog-pad: "22px"
+  pad: "12px"
+  dialog-pad: "18px"
 components:
   button-primary:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.on-primary}"
     typography: "{typography.primary-action}"
     rounded: "{rounded.control}"
-    height: "33px"
-    padding: "0 13px"
+    height: "28px"
+    padding: "0 12px"
   button-primary-hover:
     backgroundColor: "{colors.primary-hover}"
     textColor: "{colors.on-primary}"
@@ -140,80 +134,52 @@ components:
     textColor: "{colors.text}"
     typography: "{typography.action}"
     rounded: "{rounded.control}"
-    height: "33px"
-    padding: "0 13px"
-  button-secondary-hover:
-    backgroundColor: "{colors.border}"
-  button-ghost:
-    textColor: "{colors.sub}"
-    typography: "{typography.action}"
-    rounded: "{rounded.control}"
-    height: "33px"
-    padding: "0 13px"
-  button-ghost-hover:
-    backgroundColor: "{colors.hover}"
-    textColor: "{colors.text}"
+    height: "28px"
+    padding: "0 12px"
   button-destructive:
     backgroundColor: "{colors.destructive}"
     textColor: "{colors.white}"
     typography: "{typography.action}"
     rounded: "{rounded.control}"
-    height: "33px"
-    padding: "0 13px"
-  button-destructive-hover:
-    backgroundColor: "{colors.destructive-hover}"
-    textColor: "{colors.white}"
-  button-assist:
-    backgroundColor: "{colors.panel}"
-    textColor: "{colors.text}"
-    rounded: "{rounded.control}"
-    height: "33px"
-    padding: "0 13px"
-  button-assist-pending:
-    backgroundColor: "{colors.tint}"
+    height: "28px"
+    padding: "0 12px"
   button-icon:
     textColor: "{colors.sub}"
     rounded: "{rounded.control}"
-    size: "32px"
+    size: "26px"
   button-icon-active:
     backgroundColor: "{colors.tint}"
     textColor: "{colors.accent}"
+  tool-active:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.white}"
+    size: "26px"
+  panel-tabs:
+    backgroundColor: "{colors.bar}"
+    textColor: "{colors.muted}"
+    height: "28px"
+  panel-tab-active:
+    backgroundColor: "{colors.panel}"
+    textColor: "{colors.text}"
+  value:
+    textColor: "{colors.accent}"
+    height: "22px"
   search:
     backgroundColor: "{colors.input}"
     textColor: "{colors.text}"
-    typography: "{typography.label}"
     rounded: "{rounded.control}"
-    height: "31px"
-    padding: "0 10px"
-  inspector-tabs:
-    backgroundColor: "{colors.panel}"
-    textColor: "{colors.muted}"
-    height: "47px"
-    padding: "0 9px 0 15px"
-  inspector-tab-active:
-    textColor: "{colors.accent}"
-  asset-poster:
-    backgroundColor: "{colors.raised}"
+    height: "24px"
+    padding: "0 8px"
+  menu-item:
+    textColor: "{colors.text}"
+    height: "24px"
+  menu-item-highlighted:
+    backgroundColor: "{colors.primary}"
     textColor: "{colors.white}"
-    rounded: "{rounded.control}"
-  duration-tag:
-    backgroundColor: "{colors.duration}"
-    textColor: "{colors.white}"
-    rounded: "{rounded.tag}"
-    padding: "1px 4px"
-  encoder-badge:
-    backgroundColor: "{colors.raised}"
-    textColor: "{colors.sub}"
-    rounded: "{rounded.pill}"
-    padding: "2px 8px"
-  audio-clip:
-    backgroundColor: "{colors.audio}"
-    textColor: "{colors.audio-text}"
-    rounded: "{rounded.sm}"
   clip-label:
     typography: "{typography.clip-label}"
-    height: "20px"
-    padding: "0 9px"
+    height: "17px"
+    padding: "0 5px"
   dialog:
     backgroundColor: "{colors.panel}"
     textColor: "{colors.text}"
@@ -224,113 +190,95 @@ components:
 
 ## Overview
 
-**Creative North Star: "The Screening Room"**
+ReFilm Studio follows the working conventions of professional editors such as Premiere Pro and Filmora: two monitors above a timeline, tabbed panels, a tool strip and task workspaces. An editor who knows those applications should find the same work in the same place. The marks, icons and names are ReFilm's own.
 
-ReFilm borrows the order of a record library. Each shot has a cover, a name and a duration. The same footage appears in the monitor and along the cut, so an editor can follow a shot by sight.
+The interface stays quiet around the picture. Neutral gray keeps the surroundings from shifting how color is judged. Blue identifies the current edit.
 
-The workspace stays quiet around the picture. Small changes in tone separate tools, fields and panels. Blue identifies the current edit. The editor can call up assistance, compare a proposed change with the original and return to the same workspace.
+**Key characteristics:**
 
-**Key Characteristics:**
+- Flat, square-edged gray panels with a narrow gutter.
+- Dense rows and small type, with stable digits for time and measurements.
+- Recognizable frames, waveforms and title strips at every zoom level.
+- A monochrome cut R and one set of compact editing icons.
 
-- Flat graphite panels around a dark picture area.
-- Compact type with stable digits for time and measurements.
-- Recognizable frames, waveforms and title strips at every stage of a cut.
-- A monochrome cut R and a common set of compact editing icons.
+## Layout
+
+One 36px bar holds the menus, the workspaces and Export. Below it:
+
+| Area | Panels |
+| :--- | :--- |
+| Upper left | Source, Effect Controls, Audio Mixer, Scopes |
+| Upper right | Program monitor. Color and Audio workspaces dock clip controls beside it |
+| Lower left | Project, Effects, Audio, Text, Captions |
+| Lower right | Tool strip, timeline, output meters |
+
+A 22px status bar explains the current tool and shows whether an agent is connected.
+
+**Workspaces** change which panels are in front. They never change the project. Gutters double as resize handles, and a double-click resets one.
+
+**The Focus Rule.** Outline the panel in use with focus blue. Draw the outline over the content so nothing moves.
+
+Below 1240px the menus fold into one button. Below 960px the two left-hand groups open over the monitor. Below 760px the timeline keeps its essential track controls. Monitors respond to their own width, so resizing a panel has the same effect as resizing the window.
 
 ## Colors
 
-Dark is the default. The light theme changes the surrounding controls while the picture area and clip colors stay dark.
+Dark is the default. The light theme changes the surrounding controls. The picture area and clip colors stay the same.
 
-### Primary
+- **Action blue** fills Export, the current tool, the highlighted menu item and the main choice in a dialog.
+- **Accent blue** marks editable values, timecode, the current tab and keyboard focus.
+- **Mint** marks audio, success and a connected agent. **Amber** signals a warning and the `fx` badge. **Coral** identifies errors and offline media.
+- Clips are **blue** for video, **green** for audio and **purple** for titles. A label color replaces the default for one clip.
 
-- **Action blue** fills Export and the main confirmation in a dialog. Deep ink keeps the label readable across themes.
-- **Focus blue** marks the current time, keyboard focus, range boundaries and selected tabs. Pair it with blue tint for a persistent tool selection.
-
-### Secondary
-
-- **Mint** marks audio previews, snapping and successful completion. In the timeline, a green waveform sits on deep teal. An adjacent audio lane uses a cooler blue pair.
-- **Slate blue** carries video labels above the frames. **Plum** identifies titles and captions.
-
-### Tertiary
-
-- **Amber** signals a warning. **Coral** identifies errors, offline media and destructive menu items. A deeper red marks the final Remove button and darkens on hover.
-
-### Neutral
-
-- **Graphite** separates the workspace into the base, panels, raised surfaces and fields. Hover lightens a control in the dark theme. Fine strokes divide groups, while stronger borders frame floating surfaces.
-- **Chalk** carries primary labels. Secondary text names properties and files. Muted text carries units, shortcuts and ruler marks.
-
-**The Selection Rule.** Keep a clip’s media type visible when selected. Draw a pale inset edge around the content and expose the trim handles.
+**The Selection Rule.** Keep a clip's frames and waveform visible when selected. Lighten its label, draw a white inset edge and expose the trim handles. The light theme adds a dark edge outside the white one.
 
 ## Typography
 
 Inter Variable carries the interface. JetBrains Mono Variable carries timecode, ruler marks and technical values. Both ship with the app.
 
-### Hierarchy
-
-- **Headline** names a dialog. **Title** names a panel. **Section** gives a property group more weight at the body size.
-- **Body** sets the shared reading rhythm. Explanatory paragraphs use looser leading (1.52), rising slightly in dialogs (1.55).
-- **Action** gives buttons a firmer label. **Primary action** adds weight to the main choice.
-- **Label** identifies an inspector property or search field. **Clip label** fits the strip above a waveform or filmstrip.
-
-**The Timecode Rule.** Use fixed-width digits for changing values so the surrounding controls stay still during playback and scrubbing.
-
-## Layout
-
-The desktop workspace fills the window. Panels scroll independently and share a header height. Narrow gutters double as resize handles. The monitor takes the remaining width between the library and inspector. The timeline spans the window and initially takes about 37% of its height, bounded between 265px and 425px.
-
-The library starts with two columns. Its content area gains a third column at 390px and tightens spacing at 245px or less. A monitor at 600px or less hides cut jumps. At 470px or less it also drops the total time and volume slider. These changes follow the panel width, so resizing the workspace has the same effect as resizing the window.
-
-At window widths up to 960px, the side panels open over the monitor from a compact dock. At 720px or less, the menu replaces the wordmark and AI Assist keeps its icon. Short windows reduce header and transport heights. Keep the ruler and track headers aligned as the available space changes.
-
-## Elevation & Depth
-
-Panel tone and narrow gutters separate the permanent tools. A soft shadow (0 16px 46px rgb(0 0 0 / 40%)) lifts menus, dialogs, overlaid panels, review controls and notifications. Tooltips cast a shorter shadow (0 5px 18px #0005). Small shadows keep marks legible over footage.
-
-**The Overlay Rule.** Reserve broad shadows for surfaces that cover other controls. Keep docked panels flat.
-
-## Shapes
-
-Clip edges and track beds have small corners. Controls, thumbnails and panels share a slightly softer radius. Dialogs have the roundest corners among the main containers. Encoder badges use fully rounded ends. Crop filmstrip cells flush against one another inside the clip.
-
-Draw tools on a 24-unit grid with round caps and joins. Use a consistent stroke at each rendered size. The paired solid cuts identify AI Assist.
+**The Timecode Rule.** Use fixed-width digits for changing values so the surrounding controls stay still during playback.
 
 ## Components
 
-### Buttons
+**Handles on the picture.** A mask draws a white outline with a dark halo, so it reads on any shot. Its handles are action blue with a white edge and move, turn or resize it. They hide during playback.
 
-The primary action has a blue fill and dark text. Secondary actions use a neutral fill. Cancel starts transparent. On hover, each gains a lighter surface in the dark theme. Pressing a button dims it briefly. Disabled buttons reduce opacity to 38%. Keyboard focus draws a blue outline (2px) outside the control with an equal offset.
+**Camera strip.** Cameras sit under the picture while a multicam clip is at the playhead. Each shows its number and name, and the one in use has the accent outline.
 
-AI Assist uses a thin border and a neutral surface. A pending edit changes the label to Review edits and adds blue emphasis. In preview, a floating strip groups Before, After, Dismiss and Apply edit.
+### Values
 
-### Fields
+Numbers in Effect Controls are blue. Drag one sideways to change it, hold Shift for larger steps, or click to type. The picture updates during the drag and the edit commits once, as one undo step. Rows without a keyframe button keep its space, so columns line up.
 
-The search icon and input share a single inset field. Focus outlines the group (1px). Numeric fields keep their unit beside the value. Standard text inputs and selects use a transparent border that becomes visible on hover.
+### Menus
 
-### Navigation
-
-The library rail stacks a tool icon over its name. Selected tools use a tinted tile. Inspector tabs use a short underline (2px) and a stronger blue label. Their names follow the selected clip’s available properties.
+Menu bar and context menus share one row style. Checked items show their state on the right and shortcuts follow the label. Moving to a neighbouring menu while one is open switches to it. An item whose result is not obvious from its name carries one short note below it.
 
 ### Media and timeline
 
-A widescreen poster (16:9) carries a duration in its lower corner and a filename below. Hover or keyboard focus reveals the add action. Skimming changes the frame under the pointer without moving the sequence playhead.
+A widescreen poster carries a duration in its lower corner and a filename below. Clicking opens it in the Source monitor. Hover reveals the add action.
 
-The clip label sits above a continuous filmstrip or waveform. Title text sits within the plum strip. A white playhead crosses the ruler and lanes in the dark theme. In the light theme it turns blue. A thinner mint guide marks a snap.
+Track headers hold the lock, a target button with the track name, sync lock, and visibility or mute and solo. Clips under 26px wide drop their label, frames and waveform, which keeps long sequences readable and fast.
 
-### Dialogs and feedback
+### Agents
 
-Keep headers and actions in place while the dialog body scrolls. Dialogs enter with a short fade and slight scale change (180ms). Buttons change color over 140ms. The reduced-motion preference removes transitions and animations.
+External agents work through MCP, in the same window and history as the editor. The status bar names the connected agent. **Agent control** holds the connection command, the approval mode, the tool list and recent activity. A proposed edit adds Review edits to the top bar and a floating strip with Before, After, Dismiss and Apply edit.
+
+## Elevation & Motion
+
+Docked panels stay flat. Reserve the broad shadow for menus, dialogs, overlaid panels and notifications. Dialogs enter with a short fade (180ms) and buttons change color over 140ms. The reduced-motion preference removes both.
+
+## Performance
+
+Speed is part of the design. Hold these when changing the interface:
+
+- Playback, meters and timecode write to the page directly. They do not render React.
+- Clips are memoized. Scrolling moves one layer per track.
+- The program monitor composes each sequence frame once while playing.
+- Dialogs load after the editor is ready.
 
 ## Do's and Don'ts
 
-### Do
-
-- **Do** use the same source frames in the media library and timeline.
-- **Do** keep changing time values aligned and readable while the cut plays.
+- **Do** use the same source frames in the project panel and timeline.
 - **Do** show the state of a proposed edit with a label and a visible action.
-
-### Don't
-
-- **Don't** give optional assistance a permanent column in the editing workspace.
+- **Don't** give optional assistance or agents a permanent column in the workspace.
 - **Don't** use sparkles, wands or mascots to identify AI tools.
-- **Don't** hide a selected clip’s frames or waveform behind a solid highlight.
+- **Don't** hide a selected clip's frames or waveform behind a solid highlight.
+- **Don't** copy another product's logo, icons or trademarked panel names.

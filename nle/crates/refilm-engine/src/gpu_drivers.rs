@@ -159,7 +159,12 @@ fn probe_ffmpeg_caps() -> &'static ProbedFfmpegCaps {
             ("av1_nvenc", "NVIDIA NVENC AV1", "av1", true),
             ("h264_vaapi", "AMD/Intel VAAPI H.264", "h264", true),
             ("hevc_vaapi", "AMD/Intel VAAPI H.265", "hevc", true),
-            ("h264_videotoolbox", "Apple VideoToolbox H.264", "h264", true),
+            (
+                "h264_videotoolbox",
+                "Apple VideoToolbox H.264",
+                "h264",
+                true,
+            ),
             ("h264_qsv", "Intel QuickSync H.264", "h264", true),
             ("prores_ks", "Apple ProRes 422 (Master)", "prores", false),
             ("dnxhd", "Avid DNxHR / DNxHD", "dnxhd", false),
